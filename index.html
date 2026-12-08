@@ -59,7 +59,7 @@
       };
     </script>
 
-    <link rel="stylesheet" href="styles.css?v=6" />
+    <link rel="stylesheet" href="styles.css?v=7" />
   </head>
 
   <body class="antialiased selection:bg-blush-200 selection:text-ink">
@@ -1099,166 +1099,138 @@
               </div>
             </div>
 
-            <!-- Friendly Separated Date & Cross-Device Time Picker -->
-            <div class="rounded-2xl bg-blush-50/60 p-3.5 border border-blush-200/50 space-y-3.5">
-              <!-- Block 1: Date Picker -->
-              <div class="space-y-2">
-                <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <label for="f-date" class="text-xs font-semibold text-ink whitespace-nowrap"
-                    >📅 วันที่รับ / จัดส่ง</label
-                  >
-                  <div class="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-quick-date="0"
-                      class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-blush-500 border border-blush-200/70 hover:bg-blush-100 transition"
-                    >
-                      วันนี้
-                    </button>
-                    <button
-                      type="button"
-                      data-quick-date="1"
-                      class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-blush-500 border border-blush-200/70 hover:bg-blush-100 transition"
-                    >
-                      พรุ่งนี้
-                    </button>
-                    <button
-                      type="button"
-                      data-quick-date="2"
-                      class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-blush-500 border border-blush-200/70 hover:bg-blush-100 transition"
-                    >
-                      มะรืนนี้
-                    </button>
-                  </div>
+            <!-- Block 1: วันที่รับ (วัน + เวลา แถวเดียวกัน) -->
+            <div class="rounded-2xl bg-blush-50/60 p-3.5 border border-blush-200/50 space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <label for="f-date" class="text-xs font-semibold text-ink whitespace-nowrap"
+                  >📅 วันที่รับ / จัดส่ง</label
+                >
+                <div class="flex items-center gap-1.5">
+                  <button type="button" data-quick-date="0" class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-blush-500 border border-blush-200/70 hover:bg-blush-100 transition">วันนี้</button>
+                  <button type="button" data-quick-date="1" class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-blush-500 border border-blush-200/70 hover:bg-blush-100 transition">พรุ่งนี้</button>
+                  <button type="button" data-quick-date="2" class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-blush-500 border border-blush-200/70 hover:bg-blush-100 transition">มะรืนนี้</button>
                 </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
                 <input
                   id="f-date"
                   type="date"
-                  class="touch-target w-full min-w-0 rounded-xl border border-blush-200 bg-white px-3.5 py-2.5 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                  aria-label="วันที่รับ"
+                  class="touch-target w-full min-w-0 rounded-xl border border-blush-200 bg-white px-2.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
                 />
+                <select
+                  id="f-time"
+                  aria-label="เวลารับ/จัดส่ง"
+                  class="touch-target w-full min-w-0 rounded-xl border border-blush-200 bg-white px-2.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                >
+                  <option value="">⏰ ไม่ระบุเวลา</option>
+                  <option value="08:00">⏰ 08:00 น.</option>
+                  <option value="08:30">⏰ 08:30 น.</option>
+                  <option value="09:00">⏰ 09:00 น.</option>
+                  <option value="09:30">⏰ 09:30 น.</option>
+                  <option value="10:00">⏰ 10:00 น.</option>
+                  <option value="10:30">⏰ 10:30 น.</option>
+                  <option value="11:00">⏰ 11:00 น.</option>
+                  <option value="11:30">⏰ 11:30 น.</option>
+                  <option value="12:00">⏰ 12:00 น.</option>
+                  <option value="12:30">⏰ 12:30 น.</option>
+                  <option value="13:00">⏰ 13:00 น.</option>
+                  <option value="13:30">⏰ 13:30 น.</option>
+                  <option value="14:00">⏰ 14:00 น.</option>
+                  <option value="14:30">⏰ 14:30 น.</option>
+                  <option value="15:00">⏰ 15:00 น.</option>
+                  <option value="15:30">⏰ 15:30 น.</option>
+                  <option value="16:00">⏰ 16:00 น.</option>
+                  <option value="16:30">⏰ 16:30 น.</option>
+                  <option value="17:00">⏰ 17:00 น.</option>
+                  <option value="17:30">⏰ 17:30 น.</option>
+                  <option value="18:00">⏰ 18:00 น.</option>
+                  <option value="18:30">⏰ 18:30 น.</option>
+                  <option value="19:00">⏰ 19:00 น.</option>
+                  <option value="19:30">⏰ 19:30 น.</option>
+                  <option value="20:00">⏰ 20:00 น.</option>
+                  <option value="21:00">⏰ 21:00 น.</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Block 2: วิธีจัดส่ง / รับสินค้า -->
+            <div class="rounded-2xl bg-warm/90 p-3.5 border border-blush-200/50 space-y-2.5">
+              <div class="text-xs font-semibold text-ink">🚚 วิธีจัดส่ง / รับสินค้า</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button type="button" data-form-delivery="จัดส่งเอง" class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition">1. จัดส่งเอง</button>
+                <button type="button" data-form-delivery="ส่งแกร็ป" class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition">2. ส่งแกร็ป</button>
+                <button type="button" data-form-delivery="ส่ง EMS" class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition">3. ส่ง EMS</button>
+                <button type="button" data-form-delivery="มารับเอง" class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition">4. มารับเอง</button>
               </div>
 
-              <!-- Block 2: Beautiful Cross-Device Time Picker (Separate from Date) -->
-              <div class="space-y-2 pt-2 border-t border-blush-200/40">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-ink whitespace-nowrap">⏰ เวลารับ / จัดส่ง</span>
-                  <button
-                    id="btn-clear-time"
-                    type="button"
-                    class="text-[11px] font-medium text-ink-muted hover:text-blush-500 transition"
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div class="sm:col-span-2">
+                  <label id="f-delivery-place-label" for="f-delivery-place" class="mb-1 block text-[11px] text-ink-muted"
+                    >สถานที่จัดส่ง (ที่ไหน)</label
                   >
-                    ล้างเวลา
-                  </button>
+                  <input
+                    id="f-delivery-place"
+                    type="text"
+                    placeholder="ระบุสถานที่ / ที่อยู่จัดส่ง..."
+                    class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                  />
                 </div>
-
-                <!-- Hour + Minute Friendly Selectors (works identically on iOS/Android/Desktop) -->
-                <div class="grid grid-cols-2 gap-2">
-                  <select
-                    id="f-time-hour"
-                    aria-label="ชั่วโมง"
-                    class="touch-target w-full min-w-0 rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                <div>
+                  <label for="f-delivery-status" class="mb-1 block text-[11px] text-ink-muted"
+                    >สถานะจัดส่ง</label
                   >
-                    <option value="">-- ชั่วโมง --</option>
-                    <option value="07">07 น.</option>
-                    <option value="08">08 น.</option>
-                    <option value="09">09 น.</option>
-                    <option value="10">10 น.</option>
-                    <option value="11">11 น.</option>
-                    <option value="12">12 น.</option>
-                    <option value="13">13 น.</option>
-                    <option value="14">14 น.</option>
-                    <option value="15">15 น.</option>
-                    <option value="16">16 น.</option>
-                    <option value="17">17 น.</option>
-                    <option value="18">18 น.</option>
-                    <option value="19">19 น.</option>
-                    <option value="20">20 น.</option>
-                    <option value="21">21 น.</option>
-                    <option value="22">22 น.</option>
-                  </select>
                   <select
-                    id="f-time-min"
-                    aria-label="นาที"
-                    class="touch-target w-full min-w-0 rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                    id="f-delivery-status"
+                    class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
                   >
-                    <option value="00">00 นาที</option>
-                    <option value="15">15 นาที</option>
-                    <option value="30">30 นาที</option>
-                    <option value="45">45 นาที</option>
+                    <option value="รอส่ง">รอส่ง</option>
+                    <option value="ส่งแล้ว">ส่งแล้ว</option>
                   </select>
-                </div>
-
-                <!-- Quick Time Preset Chips -->
-                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  <button type="button" data-quick-time="09:00" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">09:00</button>
-                  <button type="button" data-quick-time="10:30" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">10:30</button>
-                  <button type="button" data-quick-time="12:00" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">12:00</button>
-                  <button type="button" data-quick-time="14:00" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">14:00</button>
-                  <button type="button" data-quick-time="16:00" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">16:00</button>
-                  <button type="button" data-quick-time="17:30" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">17:30</button>
-                  <button type="button" data-quick-time="19:00" class="quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition">19:00</button>
                 </div>
               </div>
+            </div>
 
-              <!-- Block 3: 4 Delivery Methods -->
-              <div class="space-y-2 pt-2 border-t border-blush-200/40">
-                <div class="text-xs font-semibold text-ink">🚚 วิธีจัดส่ง / รับสินค้า</div>
-                <div class="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    data-form-delivery="จัดส่งเอง"
-                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
-                  >
-                    1. จัดส่งเอง
-                  </button>
-                  <button
-                    type="button"
-                    data-form-delivery="ส่งแกร็ป"
-                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
-                  >
-                    2. ส่งแกร็ป
-                  </button>
-                  <button
-                    type="button"
-                    data-form-delivery="ส่ง EMS"
-                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
-                  >
-                    3. ส่ง EMS
-                  </button>
-                  <button
-                    type="button"
-                    data-form-delivery="มารับเอง"
-                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
-                  >
-                    4. มารับเอง
-                  </button>
+            <!-- Block 3: วันที่อัปเดตช่อ / วันต้องจัด (วัน + เวลา แถวเดียวกัน) -->
+            <div class="rounded-2xl bg-lavender-100/35 p-3.5 border border-lavender-100 space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <label for="f-prep-date" class="text-xs font-semibold text-ink whitespace-nowrap"
+                  >📅 วันที่อัปเดตช่อ (วันจัดช่อ)</label
+                >
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="btn-prep-prev-day" class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-lavender-700 border border-lavender-100 hover:bg-lavender-100/60 transition">ก่อนวันรับ 1 วัน</button>
+                  <button type="button" id="btn-prep-same-day" class="whitespace-nowrap rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-lavender-700 border border-lavender-100 hover:bg-lavender-100/60 transition">วันเดียวกับวันรับ</button>
                 </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div class="sm:col-span-2">
-                    <label id="f-delivery-place-label" for="f-delivery-place" class="mb-1 block text-[11px] text-ink-muted"
-                      >สถานที่จัดส่ง (ที่ไหน)</label
-                    >
-                    <input
-                      id="f-delivery-place"
-                      type="text"
-                      placeholder="ระบุสถานที่ / ที่อยู่จัดส่ง..."
-                      class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label for="f-delivery-status" class="mb-1 block text-[11px] text-ink-muted"
-                      >สถานะจัดส่ง</label
-                    >
-                    <select
-                      id="f-delivery-status"
-                      class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
-                    >
-                      <option value="รอส่ง">รอส่ง</option>
-                      <option value="ส่งแล้ว">ส่งแล้ว</option>
-                    </select>
-                  </div>
-                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <input
+                  id="f-prep-date"
+                  type="date"
+                  aria-label="วันที่อัปเดตช่อ"
+                  class="touch-target w-full min-w-0 rounded-xl border border-lavender-100 bg-white px-2.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                />
+                <select
+                  id="f-prep-time"
+                  aria-label="เวลาอัปเดตช่อ"
+                  class="touch-target w-full min-w-0 rounded-xl border border-lavender-100 bg-white px-2.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                >
+                  <option value="">⏰ ไม่ระบุเวลา</option>
+                  <option value="08:00">⏰ 08:00 น.</option>
+                  <option value="09:00">⏰ 09:00 น.</option>
+                  <option value="10:00">⏰ 10:00 น.</option>
+                  <option value="11:00">⏰ 11:00 น.</option>
+                  <option value="12:00">⏰ 12:00 น.</option>
+                  <option value="13:00">⏰ 13:00 น.</option>
+                  <option value="14:00">⏰ 14:00 น.</option>
+                  <option value="15:00">⏰ 15:00 น.</option>
+                  <option value="16:00">⏰ 16:00 น.</option>
+                  <option value="17:00">⏰ 17:00 น.</option>
+                  <option value="18:00">⏰ 18:00 น.</option>
+                  <option value="19:00">⏰ 19:00 น.</option>
+                  <option value="20:00">⏰ 20:00 น.</option>
+                  <option value="21:00">⏰ 21:00 น.</option>
+                  <option value="22:00">⏰ 22:00 น.</option>
+                </select>
               </div>
             </div>
 
@@ -1418,7 +1390,7 @@
       class="pointer-events-none fixed bottom-24 md:bottom-6 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 flex-col gap-2"
     ></div>
 
-    <script src="config.js?v=6"></script>
-    <script src="app.js?v=6"></script>
+    <script src="config.js?v=7"></script>
+    <script src="app.js?v=7"></script>
   </body>
 </html>

@@ -180,9 +180,11 @@
     fCustomer: document.getElementById("f-customer"),
     fChannel: document.getElementById("f-channel"),
     fDate: document.getElementById("f-date"),
-    fTimeHour: document.getElementById("f-time-hour"),
-    fTimeMin: document.getElementById("f-time-min"),
-    btnClearTime: document.getElementById("btn-clear-time"),
+    fTime: document.getElementById("f-time"),
+    fPrepDate: document.getElementById("f-prep-date"),
+    fPrepTime: document.getElementById("f-prep-time"),
+    btnPrepPrevDay: document.getElementById("btn-prep-prev-day"),
+    btnPrepSameDay: document.getElementById("btn-prep-same-day"),
     fDeliveryPlace: document.getElementById("f-delivery-place"),
     fDeliveryPlaceLabel: document.getElementById("f-delivery-place-label"),
     fDeliveryStatus: document.getElementById("f-delivery-status"),
@@ -481,178 +483,244 @@
   // Dual-Schema Normalizer (รองรับทั้งชีตใหม่ 12 คอลัมน์ และชีตเดิม 9 คอลัมน์)
   // =========================================================================
 
-  function parseDeliveryInfo(raw) {
-    const s = String(raw || "").trim();
-    if (!s) {
-      return { type: "จัดส่งเอง", place: "", time: "", status: "รอส่ง" };
+  function ensureSelectOption(selectEl, value, label) {
+    if (!value) {
+      selectEl.value = "";
+      return;
     }
+    const exists = Array.from(selectEl.options).some((o) => o.value === value);
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label || value;
+      selectEl.appendChild(opt);
+    }
+    selectEl.value = value;
+  }
 
-    let type = "จัดส่งเอง";
+  function parseDeliveryInfo(raw, explicitType = "", explicitStatus = "") {
+    const s = String(raw || "").trim();
+    let type = String(explicitType || "").trim() || "จัดส่งเอง";
     let place = "";
     let time = "";
-    let status = "รอส่ง";
+    let status = String(explicitStatus || "").trim() || "รอส่ง";
+    let prepDateISO = "";
+    let prepTime = "";
 
-    // Structured format: [วิธีจัดส่ง] สถานที่ | เวลา HH:mm | ส่งแล้ว/รอส่ง
-    const structMatch = s.match(/^\[([^\]]+)\]\s*(.*)$/);
-    if (structMatch) {
-      type = structMatch[1].trim();
-      const parts = structMatch[2].split("|").map((p) => p.trim());
-      place = parts[0] || "";
-      for (let i = 1; i < parts.length; i++) {
-        const p = parts[i];
+    if (s) {
+      // Extract embedded prep date/time if present: "| อัปเดต 2026-12-09 18:00" or "| อัปเดต 2026-12-09"
+      const prepMatch = s.match(/อัปเดต\s+(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?/);
+      if (prepMatch) {
+        prepDateISO = prepMatch[1];
+        prepTime = prepMatch[2] || "";
+      }
+
+      const cleanedForPlace = s
+        .replace(/\|\s*อัปเดต\s+\d{4}-\d{2}-\d{2}(?:\s+\d{1,2}:\d{2})?/g, "")
+        .trim();
+
+      // Structured format: [วิธีจัดส่ง] สถานที่ | เวลา HH:mm | ส่งแล้ว/รอส่ง
+      const structMatch = cleanedForPlace.match(/^\[([^\]]+)\]\s*(.*)$/);
+      if (structMatch) {
+        if (!explicitType) type = structMatch[1].trim();
+        const parts = structMatch[2].split("|").map((p) => p.trim());
+        place = parts[0] || "";
+        for (let i = 1; i < parts.length; i++) {
+          const p = parts[i];
+          if (p.startsWith("เวลา")) {
+            time = p.replace(/^เวลา\s*/, "").replace(/\s*น\.?$/, "").trim();
+          } else if (!explicitStatus && (p === "ส่งแล้ว" || p === "รับแล้ว")) {
+            status = "ส่งแล้ว";
+          } else if (!explicitStatus && (p === "รอส่ง" || p === "ยังไม่ส่ง")) {
+            status = "รอส่ง";
+          }
+        }
+        return { type, place, time, status, prepDateISO, prepTime };
+      }
+
+      // Pipe-separated place/time without [type] prefix (e.g. "จัดส่งในระแวกมข | เวลา 16:00")
+      const parts = cleanedForPlace.split("|").map((p) => p.trim()).filter(Boolean);
+      const placeParts = [];
+      for (const p of parts) {
         if (p.startsWith("เวลา")) {
           time = p.replace(/^เวลา\s*/, "").replace(/\s*น\.?$/, "").trim();
         } else if (p === "ส่งแล้ว" || p === "รับแล้ว") {
-          status = "ส่งแล้ว";
+          if (!explicitStatus) status = "ส่งแล้ว";
         } else if (p === "รอส่ง" || p === "ยังไม่ส่ง") {
-          status = "รอส่ง";
+          if (!explicitStatus) status = "รอส่ง";
+        } else {
+          placeParts.push(p);
         }
       }
-      return { type, place, time, status };
+      place = placeParts.join(" ");
+
+      if (!explicitType) {
+        const lower = cleanedForPlace.toLowerCase();
+        if (lower.includes("ems") || cleanedForPlace.includes("ปณ")) type = "ส่ง EMS";
+        else if (lower.includes("grab") || cleanedForPlace.includes("แกร็ป") || cleanedForPlace.includes("แกรบ"))
+          type = "ส่งแกร็ป";
+        else if (cleanedForPlace.includes("รับเอง") || cleanedForPlace.includes("โนนม่วง"))
+          type = "มารับเอง";
+      }
+
+      if (!time) {
+        const timeMatch = place.match(/(\d{1,2})[:.](\d{2})/);
+        if (timeMatch) {
+          time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+        }
+      }
     }
 
-    // Legacy free-text fallback
-    const lower = s.toLowerCase();
-    if (lower.includes("ems") || s.includes("ปณ")) type = "ส่ง EMS";
-    else if (lower.includes("grab") || s.includes("แกร็ป") || s.includes("แกรบ"))
-      type = "ส่งแกร็ป";
-    else if (s.includes("รับเอง") || s.includes("โนนม่วง")) type = "มารับเอง";
-    else type = "จัดส่งเอง";
-
-    if (s.includes("ส่งแล้ว") || s.includes("รับแล้ว")) status = "ส่งแล้ว";
-
-    const timeMatch = s.match(/(\d{1,2})[:.](\d{2})/);
-    if (timeMatch) {
-      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
-    }
-
-    place = type === "มารับเอง" && !s.includes("โนนม่วง") ? "ที่บ้านโนนม่วง" : s;
-    return { type, place, time, status };
+    if (type === "มารับเอง" && !place) place = "ที่บ้านโนนม่วง";
+    return { type, place, time, status, prepDateISO, prepTime };
   }
 
-  function serializeDeliveryInfo({ type, place, time, status }) {
+  function serializeDeliveryPlaceCell({ place, time, prepDateISO, prepTime }) {
+    const parts = [];
+    if (place && place.trim()) parts.push(place.trim());
+    if (time && time.trim()) parts.push(`เวลา ${time.trim()}`);
+    if (prepDateISO && prepDateISO.trim()) {
+      parts.push(`อัปเดต ${prepDateISO.trim()}${prepTime ? " " + prepTime.trim() : ""}`);
+    }
+    return parts.join(" | ");
+  }
+
+  function serializeDeliveryInfo({ type, place, time, status, prepDateISO, prepTime }) {
     const t = String(type || "จัดส่งเอง").trim();
     const p =
       String(place || "").trim() ||
       (t === "มารับเอง" ? "ที่บ้านโนนม่วง" : "");
     const parts = [`[${t}]${p ? " " + p : ""}`];
-    if (time && String(time).trim()) {
-      parts.push(`เวลา ${String(time).trim()}`);
+    if (time && String(time).trim()) parts.push(`เวลา ${String(time).trim()}`);
+    if (prepDateISO && String(prepDateISO).trim()) {
+      parts.push(`อัปเดต ${String(prepDateISO).trim()}${prepTime ? " " + String(prepTime).trim() : ""}`);
     }
     parts.push(status === "ส่งแล้ว" ? "ส่งแล้ว" : "รอส่ง");
     return parts.join(" | ");
   }
 
   function normalizeSheetRows(headers, rawRows) {
-    const clean =
-      headers.includes("รหัสออเดอร์") && headers.includes("รายการช่อ");
-    state.isCleanSchema = clean;
+    // Support ANY combination of clean/Gemini/legacy headers directly by column name!
+    const hasStructuredCols =
+      headers.includes("ยอดรวม") ||
+      headers.includes("จ่ายแล้ว") ||
+      headers.includes("รูปแบบการจัดส่ง") ||
+      headers.includes("รหัสออเดอร์");
+    state.isCleanSchema = hasStructuredCols;
 
-    if (clean) {
-      return rawRows.map((r) => {
-        const bouquets = parseBouquetLines(r["รายการช่อ"]);
-        const totalAmount = Number(String(r["ยอดรวม"] || 0).replace(/[,฿\s]/g, "")) || 0;
-        const paidAmount = Number(String(r["จ่ายแล้ว"] || 0).replace(/[,฿\s]/g, "")) || 0;
-        const paymentStatus = computePayStatus(
-          totalAmount,
-          paidAmount,
-          String(r["สถานะการจ่ายเงิน"] || "").trim()
-        );
-        const dateISO = parseThaiDateToISO(r["วันที่รับ"]);
-        const workStatus = String(r["สถานะงาน"] || STATUS_PENDING).trim() || STATUS_PENDING;
-        const deliveryColRaw = String(
-          r["วิธีจัดส่ง/สถานที่"] || r["เวลา/วิธีจัดส่ง"] || ""
-        ).trim();
-        const deliveryInfo = parseDeliveryInfo(deliveryColRaw);
-        const separateTime = String(r["เวลา"] || "").trim();
-        const finalTime = separateTime || deliveryInfo.time;
-        const updatedAt = String(r["อัปเดตล่าสุด"] || "").trim();
-
-        return {
-          rowIndex: Number(r.rowIndex),
-          orderId: String(r["รหัสออเดอร์"] || "").trim() || `#${r.rowIndex - 1}`,
-          dateISO,
-          dateRaw: String(r["วันที่รับ"] || "").trim(),
-          deliveryMethod: deliveryColRaw,
-          deliveryType: deliveryInfo.type,
-          deliveryPlace: deliveryInfo.place,
-          deliveryTime: finalTime,
-          deliveryStatus: deliveryInfo.status,
-          customerName: String(r["ชื่อลูกค้า"] || "").trim() || "ไม่ระบุชื่อ",
-          contactChannel: String(r["ช่องทางติดต่อ"] || "").trim(),
-          bouquets,
-          bouquetCount: Number(r["จำนวนช่อ"]) || bouquets.length || 1,
-          totalAmount,
-          paidAmount,
-          paymentStatus,
-          workStatus,
-          note: String(r["หมายเหตุ"] || "").trim(),
-          updatedAt,
-          raw: r,
-        };
-      });
-    }
-
-    // Legacy 9-column sheet: group continuation rows under their parent customer!
     const grouped = [];
     let current = null;
-
     const sorted = [...rawRows].sort(
       (a, b) => (Number(a.rowIndex) || 0) - (Number(b.rowIndex) || 0)
     );
 
     for (const r of sorted) {
       const name = String(r["ชื่อลูกค้า"] || "").trim();
+      const rawOrderText = String(
+        r["รายการช่อ"] || r["ออเดอร์ (ลักษณะคำสั่งซื้อ)"] || ""
+      ).trim();
       const size = String(r["ช่อsize"] || "").trim();
-      const detail = String(r["ออเดอร์ (ลักษณะคำสั่งซื้อ)"] || "").trim();
       const card = String(r["การ์ด"] || "").trim();
 
-      if (name || !current) {
-        const pay = parseLegacyPayment(r["ชำระเงิน"]);
+      if (name || !current || hasStructuredCols) {
+        // Payment: read dedicated ยอดรวม / จ่ายแล้ว / สถานะการจ่ายเงิน first, fallback to legacy ชำระเงิน
+        let totalAmount = 0;
+        let paidAmount = 0;
+        let paymentStatus = PAY_UNPAID;
+
+        if (headers.includes("ยอดรวม") || headers.includes("จ่ายแล้ว")) {
+          totalAmount =
+            Number(String(r["ยอดรวม"] || 0).replace(/[,฿\s]/g, "")) || 0;
+          paidAmount =
+            Number(String(r["จ่ายแล้ว"] || 0).replace(/[,฿\s]/g, "")) || 0;
+          paymentStatus = computePayStatus(
+            totalAmount,
+            paidAmount,
+            String(r["สถานะการจ่ายเงิน"] || "").trim()
+          );
+        } else {
+          const pay = parseLegacyPayment(r["ชำระเงิน"]);
+          totalAmount = pay.total;
+          paidAmount = pay.paid;
+          paymentStatus = pay.status;
+        }
+
+        // Bouquets: parse multi-line bullets if present, else single bouquet from size/detail/card
+        let bouquets = [];
+        if (rawOrderText.includes("• [") || rawOrderText.includes("\n")) {
+          bouquets = parseBouquetLines(rawOrderText);
+        } else {
+          bouquets = [{ size, detail: rawOrderText, card }];
+        }
+        const explicitCount = parseInt(r["จำนวนช่อ"], 10);
+        const bouquetCount = !isNaN(explicitCount) && explicitCount > 0
+          ? explicitCount
+          : bouquets.length || 1;
+
+        // Date & Delivery
         const dateISO = parseThaiDateToISO(r["วันที่รับ"]);
-        const statusCol = headers.find(
-          (h) => h.includes("สถานะ") || h.toLowerCase().includes("status")
-        );
+        const explicitDelType = String(r["รูปแบบการจัดส่ง"] || "").trim();
+        const explicitDelStatus = String(r["สถานะการจัดส่ง"] || "").trim();
+        const delRaw = String(
+          r["สถานที่/เวลาจัดส่ง"] ||
+            r["วิธีจัดส่ง/สถานที่"] ||
+            r["เวลา/วิธีจัดส่ง"] ||
+            r["จัดส่ง/รับเอง เวลา"] ||
+            ""
+        ).trim();
+        const delInfo = parseDeliveryInfo(delRaw, explicitDelType, explicitDelStatus);
+        const separateTime = String(r["เวลา"] || "").trim();
+        const finalTime = separateTime || delInfo.time;
+
+        // Prep / Update schedule date & time (defaults to dateISO on calendar if not explicitly set)
+        const explicitPrepDate = parseThaiDateToISO(r["วันที่อัพเดท"] || r["วันที่อัปเดตช่อ"] || "");
+        const prepDateISO = explicitPrepDate || delInfo.prepDateISO || "";
+        const prepTime = String(r["เวลาอัพเดท"] || "").trim() || delInfo.prepTime || "";
+
+        // Work status
         const workStatus =
-          (statusCol ? String(r[statusCol] || "").trim() : "") || STATUS_PENDING;
-        const deliveryMethod = String(r["จัดส่ง/รับเอง เวลา"] || "").trim();
-        const deliveryInfo = parseDeliveryInfo(deliveryMethod);
-        const parsedBouquets = detail.includes("• [")
-          ? parseBouquetLines(detail)
-          : [{ size, detail, card }];
-        const updatedAt = String(r["อัปเดตล่าสุด"] || "").trim();
+          String(r["สถานะงาน"] || r["สถานะ"] || STATUS_PENDING).trim() ||
+          STATUS_PENDING;
+
+        // Order ID
+        const rawId = String(r["รหัสออเดอร์"] || r["ลำดับ"] || "").trim();
+        const orderId = rawId
+          ? rawId.startsWith("ORD") || rawId.startsWith("#")
+            ? rawId
+            : `#${rawId}`
+          : `#${grouped.length + 1}`;
 
         current = {
           rowIndex: Number(r.rowIndex),
-          orderId: String(r["ลำดับ"] || "").trim()
-            ? `#${String(r["ลำดับ"]).trim()}`
-            : `#${grouped.length + 1}`,
+          orderId,
           dateISO,
           dateRaw: String(r["วันที่รับ"] || "").trim(),
-          deliveryMethod,
-          deliveryType: deliveryInfo.type,
-          deliveryPlace: deliveryInfo.place,
-          deliveryTime: deliveryInfo.time,
-          deliveryStatus: deliveryInfo.status,
+          prepDateISO,
+          prepTime,
+          deliveryMethod: delRaw,
+          deliveryType: delInfo.type,
+          deliveryPlace: delInfo.place,
+          deliveryTime: finalTime,
+          deliveryStatus: delInfo.status,
           customerName: name || "ไม่ระบุชื่อ",
           contactChannel: String(r["ช่องทางติดต่อ"] || "").trim(),
-          bouquets: parsedBouquets,
-          bouquetCount: parsedBouquets.length,
-          totalAmount: pay.total,
-          paidAmount: pay.paid,
-          paymentStatus: pay.status,
+          bouquets,
+          bouquetCount,
+          totalAmount,
+          paidAmount,
+          paymentStatus,
           workStatus,
-          note: "",
-          updatedAt,
+          note: String(r["หมายเหตุ"] || "").trim(),
+          updatedAt: String(r["อัปเดตล่าสุด"] || "").trim(),
           raw: r,
         };
         grouped.push(current);
       } else {
         const alreadyHas = current.bouquets.some(
-          (b) => b.detail && detail && b.detail.includes(detail.slice(0, 18))
+          (b) => b.detail && rawOrderText && b.detail.includes(rawOrderText.slice(0, 18))
         );
         if (!alreadyHas) {
-          current.bouquets.push({ size, detail, card });
+          current.bouquets.push({ size, detail: rawOrderText, card });
           current.bouquetCount = current.bouquets.length;
         }
       }
@@ -886,7 +954,11 @@
     let list = getOrdersInActiveScope();
 
     if (state.selectedDate) {
-      list = list.filter((o) => o.dateISO === state.selectedDate);
+      list = list.filter(
+        (o) =>
+          o.dateISO === state.selectedDate ||
+          (o.prepDateISO && o.prepDateISO === state.selectedDate)
+      );
     }
 
     return list
@@ -1096,22 +1168,37 @@
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const todayISO = toISODate(new Date());
 
-    // Build day -> bouquet counts { toMake, toDeliver, delivered } across all orders in this month
+    // Build day -> bouquet counts:
+    // 🌷 toMake = counted on prepDateISO (วันที่อัปเดตช่อ, fallback dateISO) when work not done
+    // 🚚 toDeliver = counted on dateISO (วันที่รับ/จัดส่ง) when not yet delivered
+    // ✅ delivered = counted on dateISO when delivered
     const ymPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
     const dayStats = {};
-    for (const o of state.orders) {
-      if (!o.dateISO || !o.dateISO.startsWith(ymPrefix)) continue;
-      if (!dayStats[o.dateISO]) {
-        dayStats[o.dateISO] = { toMake: 0, toDeliver: 0, delivered: 0, orders: 0 };
+    function ensureDay(iso) {
+      if (!dayStats[iso]) {
+        dayStats[iso] = { toMake: 0, toDeliver: 0, delivered: 0, orders: 0 };
       }
+      return dayStats[iso];
+    }
+
+    for (const o of state.orders) {
       const bCount = o.bouquetCount || 1;
-      dayStats[o.dateISO].orders++;
-      if (!isWorkDone(o.workStatus)) {
-        dayStats[o.dateISO].toMake += bCount;
-      } else if (o.deliveryStatus !== "ส่งแล้ว") {
-        dayStats[o.dateISO].toDeliver += bCount;
-      } else {
-        dayStats[o.dateISO].delivered += bCount;
+      const prepDay = o.prepDateISO || o.dateISO;
+
+      if (prepDay && prepDay.startsWith(ymPrefix) && !isWorkDone(o.workStatus)) {
+        const st = ensureDay(prepDay);
+        st.toMake += bCount;
+        st.orders++;
+      }
+
+      if (o.dateISO && o.dateISO.startsWith(ymPrefix)) {
+        const st = ensureDay(o.dateISO);
+        st.orders++;
+        if (o.deliveryStatus !== "ส่งแล้ว") {
+          st.toDeliver += bCount;
+        } else {
+          st.delivered += bCount;
+        }
       }
     }
 
@@ -1391,6 +1478,22 @@
                           ? ` • ${escapeHtml(o.deliveryPlace)}`
                           : ""
                       }</div>`
+                    : ""
+                }
+                ${
+                  o.prepDateISO
+                    ? `<div class="flex items-center gap-1.5 flex-wrap text-lavender-700">
+                        <span class="whitespace-nowrap font-medium">🌷 อัปเดตช่อ: ${escapeHtml(
+                          formatThaiDateDisplay(o.prepDateISO)
+                        )}</span>
+                        ${
+                          o.prepTime
+                            ? `<span class="whitespace-nowrap rounded-md bg-lavender-100/70 px-1.5 py-0.5 text-[11px] font-medium">${escapeHtml(
+                                o.prepTime
+                              )} น.</span>`
+                            : ""
+                        }
+                      </div>`
                     : ""
                 }
               </div>
@@ -1714,12 +1817,26 @@
     el.paySaveText.textContent = "กำลังบันทึก...";
 
     try {
+      // Use updateOrder directly on ยอดรวม / จ่ายแล้ว / สถานะการจ่ายเงิน so it works immediately with live Apps Script!
+      const payPayload = state.headers.includes("ยอดรวม")
+        ? {
+            "ยอดรวม": total,
+            "จ่ายแล้ว": paid,
+            "สถานะการจ่ายเงิน": payStatus,
+          }
+        : {
+            "ชำระเงิน":
+              payStatus === PAY_PAID
+                ? `ยอด ${total} จ่ายครบแล้ว ${paid}`
+                : payStatus === PAY_PARTIAL
+                  ? `ยอด ${total} จ่ายแล้ว ${paid}`
+                  : `ยอด ${total} ยังไม่จ่าย`,
+          };
+
       await apiPost({
-        action: "updatePayment",
+        action: "updateOrder",
         rowIndex: state.activePaymentOrder.rowIndex,
-        totalAmount: total,
-        paidAmount: paid,
-        paymentStatus: payStatus,
+        data: payPayload,
       });
 
       showToast(`อัปเดตสถานะเป็น "${payStatus}" แล้ว`, "success");
@@ -1763,7 +1880,9 @@
       }
       el.fChannel.value = ch;
       el.fDate.value = orderToEdit.dateISO || "";
-      setSelectedFormTime(orderToEdit.deliveryTime || "");
+      ensureSelectOption(el.fTime, orderToEdit.deliveryTime || "", `⏰ ${orderToEdit.deliveryTime} น.`);
+      el.fPrepDate.value = orderToEdit.prepDateISO || orderToEdit.dateISO || "";
+      ensureSelectOption(el.fPrepTime, orderToEdit.prepTime || "", `⏰ ${orderToEdit.prepTime} น.`);
       state.formDeliveryType = orderToEdit.deliveryType || "จัดส่งเอง";
       el.fDeliveryPlace.value = orderToEdit.deliveryPlace || "";
       el.fDeliveryStatus.value = orderToEdit.deliveryStatus || "รอส่ง";
@@ -1778,8 +1897,11 @@
     } else {
       el.fCustomer.value = "";
       el.fChannel.value = "Line ร้าน";
-      el.fDate.value = state.selectedDate || getOffsetISO(0);
-      setSelectedFormTime("");
+      const initDate = state.selectedDate || getOffsetISO(0);
+      el.fDate.value = initDate;
+      el.fTime.value = "";
+      el.fPrepDate.value = initDate;
+      el.fPrepTime.value = "";
       state.formDeliveryType = "จัดส่งเอง";
       el.fDeliveryPlace.value = "";
       el.fDeliveryStatus.value = "รอส่ง";
@@ -1939,65 +2061,67 @@
     const paid = Number(el.fPaid.value) || 0;
     const payStatus = computePayStatus(total, paid, state.formPayStatus);
     const dateISO = el.fDate.value.trim();
-    const selectedTime = getSelectedFormTime();
+    const selectedTime = el.fTime.value.trim();
+    const prepDateISO = el.fPrepDate.value.trim();
+    const prepTime = el.fPrepTime.value.trim();
     const nowTimestamp = formatNowThaiTimestamp();
-    const deliverySerialized = serializeDeliveryInfo({
+
+    const first = bouquetsToSave[0];
+    const combinedDetails =
+      bouquetsToSave.length === 1
+        ? first.detail
+        : serializeBouquets(bouquetsToSave);
+    const placeCell = serializeDeliveryPlaceCell({
+      place: el.fDeliveryPlace.value.trim(),
+      time: selectedTime,
+      prepDateISO,
+      prepTime,
+    });
+    const fullDeliveryStr = serializeDeliveryInfo({
       type: state.formDeliveryType,
       place: el.fDeliveryPlace.value.trim(),
       time: selectedTime,
       status: el.fDeliveryStatus.value,
+      prepDateISO,
+      prepTime,
     });
 
-    let payloadData = {};
-    if (state.isCleanSchema) {
-      const deliveryColKey = state.headers.includes("วิธีจัดส่ง/สถานที่")
-        ? "วิธีจัดส่ง/สถานที่"
-        : "เวลา/วิธีจัดส่ง";
-
-      payloadData = {
-        "วันที่รับ": dateISO,
-        "เวลา": selectedTime,
-        [deliveryColKey]: deliverySerialized,
-        "ชื่อลูกค้า": customerName,
-        "ช่องทางติดต่อ": el.fChannel.value.trim(),
-        "จำนวนช่อ": bouquetsToSave.length,
-        "รายการช่อ": serializeBouquets(bouquetsToSave),
-        "ยอดรวม": total,
-        "จ่ายแล้ว": paid,
-        "สถานะการจ่ายเงิน": payStatus,
-        "สถานะงาน": el.fStatus.value,
-        "หมายเหตุ": el.fNote.value.trim(),
-        "อัปเดตล่าสุด": nowTimestamp,
-      };
-    } else {
-      const first = bouquetsToSave[0];
-      const combinedDetails =
+    // Write directly to whatever exact headers exist in the user's live Google Sheet!
+    const payloadData = {
+      "ชื่อลูกค้า": customerName,
+      "ช่องทางติดต่อ": el.fChannel.value.trim(),
+      "วันที่รับ": dateISO,
+      "เวลา": selectedTime,
+      "วันที่อัพเดท": prepDateISO,
+      "เวลาอัพเดท": prepTime,
+      "ช่อsize":
         bouquetsToSave.length === 1
-          ? first.detail
-          : serializeBouquets(bouquetsToSave);
-      const payText =
+          ? first.size
+          : `${bouquetsToSave.length} ช่อ`,
+      "จำนวนช่อ": bouquetsToSave.length,
+      "ออเดอร์ (ลักษณะคำสั่งซื้อ)": combinedDetails,
+      "รายการช่อ": serializeBouquets(bouquetsToSave),
+      "การ์ด": first.card || "",
+      "รูปแบบการจัดส่ง": state.formDeliveryType,
+      "สถานที่/เวลาจัดส่ง": placeCell,
+      "วิธีจัดส่ง/สถานที่": fullDeliveryStr,
+      "เวลา/วิธีจัดส่ง": fullDeliveryStr,
+      "จัดส่ง/รับเอง เวลา": fullDeliveryStr,
+      "สถานะการจัดส่ง": el.fDeliveryStatus.value,
+      "ยอดรวม": total,
+      "จ่ายแล้ว": paid,
+      "สถานะการจ่ายเงิน": payStatus,
+      "ชำระเงิน":
         payStatus === PAY_PAID
           ? `ยอด ${total} จ่ายครบแล้ว ${paid}`
           : payStatus === PAY_PARTIAL
             ? `ยอด ${total} จ่ายแล้ว ${paid}`
-            : `ยอด ${total} ยังไม่จ่าย`;
-
-      payloadData = {
-        "ชื่อลูกค้า": customerName,
-        "ช่องทางติดต่อ": el.fChannel.value.trim(),
-        "ช่อsize":
-          bouquetsToSave.length === 1
-            ? first.size
-            : `${bouquetsToSave.length} ช่อ`,
-        "ออเดอร์ (ลักษณะคำสั่งซื้อ)": combinedDetails,
-        "การ์ด": first.card || "",
-        "วันที่รับ": dateISO,
-        "จัดส่ง/รับเอง เวลา": deliverySerialized,
-        "ชำระเงิน": payText,
-        "สถานะ": el.fStatus.value,
-        "อัปเดตล่าสุด": nowTimestamp,
-      };
-    }
+            : `ยอด ${total} ยังไม่จ่าย`,
+      "สถานะงาน": el.fStatus.value,
+      "สถานะ": el.fStatus.value,
+      "หมายเหตุ": el.fNote.value.trim(),
+      "อัปเดตล่าสุด": nowTimestamp,
+    };
 
     state.saving = true;
     el.btnSaveOrder.disabled = true;
@@ -2084,12 +2208,9 @@
       place: order.deliveryPlace || "",
       time: order.deliveryTime || "",
       status: nextDelStatus,
+      prepDateISO: order.prepDateISO || "",
+      prepTime: order.prepTime || "",
     });
-    const delCol = state.isCleanSchema
-      ? state.headers.includes("วิธีจัดส่ง/สถานที่")
-        ? "วิธีจัดส่ง/สถานที่"
-        : "เวลา/วิธีจัดส่ง"
-      : "จัดส่ง/รับเอง เวลา";
 
     state.togglingDeliveryRow = order.rowIndex;
     renderOrdersGrid();
@@ -2097,10 +2218,21 @@
 
     try {
       const nowTimestamp = formatNowThaiTimestamp();
+      const delPayload = state.headers.includes("สถานะการจัดส่ง")
+        ? { "สถานะการจัดส่ง": nextDelStatus, "อัปเดตล่าสุด": nowTimestamp }
+        : {
+            [state.headers.includes("วิธีจัดส่ง/สถานที่")
+              ? "วิธีจัดส่ง/สถานที่"
+              : state.headers.includes("เวลา/วิธีจัดส่ง")
+                ? "เวลา/วิธีจัดส่ง"
+                : "จัดส่ง/รับเอง เวลา"]: updatedDeliveryStr,
+            "อัปเดตล่าสุด": nowTimestamp,
+          };
+
       await apiPost({
         action: "updateOrder",
         rowIndex: order.rowIndex,
-        data: { [delCol]: updatedDeliveryStr, "อัปเดตล่าสุด": nowTimestamp },
+        data: delPayload,
       });
 
       order.deliveryStatus = nextDelStatus;
@@ -2405,19 +2537,13 @@
         el.fDate.value = getOffsetISO(Number(btn.dataset.quickDate));
       });
     });
-    el.fTimeHour.addEventListener("change", () => {
-      updateQuickTimeChips(getSelectedFormTime());
+    el.btnPrepPrevDay.addEventListener("click", () => {
+      const base = el.fDate.value ? new Date(el.fDate.value + "T00:00:00") : new Date();
+      base.setDate(base.getDate() - 1);
+      el.fPrepDate.value = toISODate(base);
     });
-    el.fTimeMin.addEventListener("change", () => {
-      updateQuickTimeChips(getSelectedFormTime());
-    });
-    el.btnClearTime.addEventListener("click", () => {
-      setSelectedFormTime("");
-    });
-    document.querySelectorAll(".quick-time-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setSelectedFormTime(btn.dataset.quickTime);
-      });
+    el.btnPrepSameDay.addEventListener("click", () => {
+      el.fPrepDate.value = el.fDate.value || getOffsetISO(0);
     });
     document.querySelectorAll(".form-delivery-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
