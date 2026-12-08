@@ -1973,9 +1973,9 @@
       });
     });
     el.payTotalInput.addEventListener("input", () => {
-      if (state.paymentSelectedStatus === PAY_PAID) {
-        el.payPaidInput.value = el.payTotalInput.value;
-      }
+      const total = Number(el.payTotalInput.value) || 0;
+      const paid = Number(el.payPaidInput.value) || 0;
+      state.paymentSelectedStatus = computePayStatus(total, paid);
       updatePaymentSheetUI();
     });
     el.payPaidInput.addEventListener("input", () => {
@@ -2032,7 +2032,9 @@
       });
     });
     el.fTotal.addEventListener("input", () => {
-      if (state.formPayStatus === PAY_PAID) el.fPaid.value = el.fTotal.value;
+      const total = Number(el.fTotal.value) || 0;
+      const paid = Number(el.fPaid.value) || 0;
+      state.formPayStatus = computePayStatus(total, paid);
       updateFormPaymentUI();
     });
     el.fPaid.addEventListener("input", () => {
