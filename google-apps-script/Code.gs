@@ -1,19 +1,34 @@
 /**
- * Pastel.ifloral — Google Apps Script Backend API
- * รองรับการทำงานแบบ Two-Way Sync กับหน้าเว็บ GitHub Pages
+ * Pastel.ifloral — Google Apps Script Backend API (v2)
+ * รองรับ Two-Way Sync + ระบบการชำระเงิน + ปฏิทิน + สั่งหลายช่อต่อ 1 ออเดอร์
  *
  * คำสั่งที่รองรับ:
- * 1. getOrders    (GET หรือ POST) — ดึงออเดอร์ทั้งหมด + ชื่อคอลัมน์แถวที่ 1 แบบ Dynamic + rowIndex
- * 2. addOrder     (POST)          — เพิ่มออเดอร์ใหม่ต่อท้ายตาราง (รัน "ลำดับ" อัตโนมัติ)
- * 3. updateOrder  (POST)          — แก้ไขข้อมูลออเดอร์ตาม rowIndex
- * 4. toggleStatus (POST)          — อัปเดตเฉพาะช่อง "สถานะ" อย่างรวดเร็ว (สร้างคอลัมน์ให้อัตโนมัติหากยังไม่มี)
+ * 1. getOrders     (GET/POST) — ดึงออเดอร์ทั้งหมด + หัวคอลัมน์ + rowIndex
+ * 2. addOrder      (POST)     — เพิ่มออเดอร์ใหม่ต่อท้ายตาราง
+ * 3. updateOrder   (POST)     — แก้ไขข้อมูลออเดอร์ตาม rowIndex
+ * 4. toggleStatus  (POST)     — อัปเดตสถานะงานอย่างรวดเร็ว (ยังไม่ทำ / ทำแล้ว)
+ * 5. updatePayment (POST)     — อัปเดตยอดจ่ายแล้ว + สถานะการจ่ายเงินอย่างรวดเร็ว
+ *
+ * ฟังก์ชันจัดระเบียบชีต (รันครั้งเดียวจากหน้า Apps Script):
+ * - migrateToCleanSheet()     — สำรองชีตเดิมเป็น "Backup_เดิม" แล้วจัดระเบียบข้อมูลเดิมทั้งหมดให้เป็นระบบ
  */
 
-// ชื่อแท็บ (Sheet) ที่ต้องการใช้งาน (เว้นว่าง "" เพื่อใช้แท็บแรกของไฟล์โดยอัตโนมัติ)
 var SHEET_NAME = "";
 
-var DEFAULT_STATUS_COLUMN = "สถานะ";
-var DEFAULT_ORDER_ID_COLUMN = "ลำดับ";
+var CLEAN_HEADERS = [
+  "รหัสออเดอร์",
+  "วันที่รับ",
+  "เวลา/วิธีจัดส่ง",
+  "ชื่อลูกค้า",
+  "ช่องทางติดต่อ",
+  "จำนวนช่อ",
+  "รายการช่อ",
+  "ยอดรวม",
+  "จ่ายแล้ว",
+  "สถานะการจ่ายเงิน",
+  "สถานะงาน",
+  "หมายเหตุ",
+];
 
 function getTargetSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -33,14 +48,6 @@ function jsonResponse_(obj) {
 function normalizeCellValue_(val, headerName, timeZone) {
   if (val === null || val === undefined) return "";
   if (val instanceof Date) {
-    var lowerHeader = String(headerName || "").toLowerCase();
-    if (
-      lowerHeader.indexOf("เวลา") !== -1 &&
-      lowerHeader.indexOf("จัดส่ง") === -1 &&
-      lowerHeader.indexOf("วัน") === -1
-    ) {
-      return Utilities.formatDate(val, timeZone, "HH:mm");
-    }
     return Utilities.formatDate(val, timeZone, "yyyy-MM-dd");
   }
   return String(val);
@@ -58,30 +65,29 @@ function getHeaders_(sheet) {
   return headers;
 }
 
-/**
- * ตรวจสอบว่ามีคอลัมน์ "สถานะ" ในแถวที่ 1 หรือยัง หากยังไม่มีให้สร้างเพิ่มที่คอลัมน์ท้ายสุดอัตโนมัติ
- * คืนค่าเป็นหมายเลขคอลัมน์ (1-indexed)
- */
-function ensureStatusColumn_(sheet, statusColName) {
+function ensureColumn_(sheet, colName, fallbackKeywords) {
   var headers = getHeaders_(sheet);
-  var target = String(statusColName || DEFAULT_STATUS_COLUMN).trim();
+  var target = String(colName || "").trim();
 
   for (var i = 0; i < headers.length; i++) {
     if (headers[i].toLowerCase() === target.toLowerCase()) {
       return i + 1;
     }
   }
-  for (var j = 0; j < headers.length; j++) {
-    var hLower = headers[j].toLowerCase();
-    if (hLower.indexOf("สถานะ") !== -1 || hLower.indexOf("status") !== -1) {
-      return j + 1;
+  if (fallbackKeywords && fallbackKeywords.length > 0) {
+    for (var j = 0; j < headers.length; j++) {
+      var hLower = headers[j].toLowerCase();
+      for (var k = 0; k < fallbackKeywords.length; k++) {
+        if (hLower.indexOf(fallbackKeywords[k]) !== -1) {
+          return j + 1;
+        }
+      }
     }
   }
 
-  // ยังไม่มีคอลัมน์สถานะ -> เพิ่มที่ท้ายตารางแถวที่ 1 อัตโนมัติ
   var newCol = sheet.getLastColumn() + 1;
-  var headerCell = sheet.getRange(1, newCol);
-  headerCell
+  sheet
+    .getRange(1, newCol)
     .setValue(target)
     .setBackground("#F8C8DC")
     .setFontColor("#3D2C2E")
@@ -90,25 +96,30 @@ function ensureStatusColumn_(sheet, statusColName) {
   return newCol;
 }
 
-/**
- * หาเลขลำดับถัดไปจากคอลัมน์ "ลำดับ"
- */
-function getNextOrderNumber_(sheet, colIndex) {
+function getNextOrderId_(sheet, colIndex, headerName) {
   var lastRow = sheet.getLastRow();
-  if (lastRow < 2) return "1";
-  var vals = sheet.getRange(2, colIndex, lastRow - 1, 1).getValues();
   var maxNum = 0;
-  for (var i = 0; i < vals.length; i++) {
-    var n = parseInt(vals[i][0], 10);
-    if (!isNaN(n) && n > maxNum) {
-      maxNum = n;
+  if (lastRow >= 2) {
+    var vals = sheet.getRange(2, colIndex, lastRow - 1, 1).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      var s = String(vals[i][0] || "");
+      var m = s.match(/(\d+)/);
+      if (m) {
+        var n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > maxNum) maxNum = n;
+      }
     }
   }
-  return String(maxNum + 1);
+  var next = maxNum + 1;
+  if (headerName === "รหัสออเดอร์") {
+    var pad = next < 10 ? "00" + next : next < 100 ? "0" + next : String(next);
+    return "ORD-" + pad;
+  }
+  return String(next);
 }
 
 /**
- * 1. getOrders: ดึงข้อมูลออเดอร์ทั้งหมดพร้อมเลขแถว (rowIndex)
+ * 1. getOrders
  */
 function handleGetOrders_() {
   var sheet = getTargetSheet_();
@@ -156,7 +167,7 @@ function handleGetOrders_() {
 }
 
 /**
- * 2. addOrder: เพิ่มออเดอร์ใหม่ต่อท้ายตาราง
+ * 2. addOrder
  */
 function handleAddOrder_(payload) {
   var data = payload.data || {};
@@ -165,14 +176,6 @@ function handleAddOrder_(payload) {
 
   try {
     var sheet = getTargetSheet_();
-    // หากมีการส่งค่าสถานะมาแต่ในชีตยังไม่มีคอลัมน์สถานะ ให้สร้างเพิ่มให้อัตโนมัติ
-    if (
-      Object.prototype.hasOwnProperty.call(data, DEFAULT_STATUS_COLUMN) &&
-      String(data[DEFAULT_STATUS_COLUMN] || "").trim() !== ""
-    ) {
-      ensureStatusColumn_(sheet, DEFAULT_STATUS_COLUMN);
-    }
-
     var headers = getHeaders_(sheet);
     if (headers.length === 0) {
       return { ok: false, error: "ไม่พบหัวคอลัมน์ในแถวที่ 1 ของ Google Sheet" };
@@ -185,19 +188,19 @@ function handleAddOrder_(payload) {
       var header = headers[c];
       var val = data[header] !== undefined ? data[header] : "";
 
-      // รันเลขลำดับอัตโนมัติ (1, 2, 3...) หากเว้นว่างไว้
-      if (header === DEFAULT_ORDER_ID_COLUMN && String(val).trim() === "") {
-        val = getNextOrderNumber_(sheet, c + 1);
+      if (
+        (header === "รหัสออเดอร์" || header === "ลำดับ") &&
+        String(val).trim() === ""
+      ) {
+        val = getNextOrderId_(sheet, c + 1, header);
       }
 
-      // เก็บเบอร์โทรเป็นข้อความเพื่อไม่ให้เลข 0 หาย
       if (
-        (header.indexOf("เบอร์") !== -1 ||
-          header.toLowerCase().indexOf("phone") !== -1) &&
-        String(val).trim() !== "" &&
-        String(val).charAt(0) !== "'"
+        (header === "ยอดรวม" || header === "จ่ายแล้ว" || header === "จำนวนช่อ") &&
+        String(val).trim() !== ""
       ) {
-        val = "'" + String(val).trim();
+        var num = Number(String(val).replace(/[,฿\s]/g, ""));
+        if (!isNaN(num)) val = num;
       }
 
       newRow.push(val);
@@ -217,7 +220,7 @@ function handleAddOrder_(payload) {
 }
 
 /**
- * 3. updateOrder: แก้ไขข้อมูลออเดอร์ตาม rowIndex
+ * 3. updateOrder
  */
 function handleUpdateOrder_(payload) {
   var rowIndex = Number(payload.rowIndex);
@@ -232,13 +235,6 @@ function handleUpdateOrder_(payload) {
 
   try {
     var sheet = getTargetSheet_();
-    if (
-      Object.prototype.hasOwnProperty.call(data, DEFAULT_STATUS_COLUMN) &&
-      String(data[DEFAULT_STATUS_COLUMN] || "").trim() !== ""
-    ) {
-      ensureStatusColumn_(sheet, DEFAULT_STATUS_COLUMN);
-    }
-
     var headers = getHeaders_(sheet);
     var lastRow = sheet.getLastRow();
 
@@ -254,7 +250,15 @@ function handleUpdateOrder_(payload) {
     for (var c = 0; c < headers.length; c++) {
       var header = headers[c];
       if (Object.prototype.hasOwnProperty.call(data, header)) {
-        updatedRow.push(data[header]);
+        var val = data[header];
+        if (
+          (header === "ยอดรวม" || header === "จ่ายแล้ว" || header === "จำนวนช่อ") &&
+          String(val).trim() !== ""
+        ) {
+          var num = Number(String(val).replace(/[,฿\s]/g, ""));
+          if (!isNaN(num)) val = num;
+        }
+        updatedRow.push(val);
       } else {
         updatedRow.push(currentValues[c]);
       }
@@ -274,14 +278,12 @@ function handleUpdateOrder_(payload) {
 }
 
 /**
- * 4. toggleStatus: อัปเดตเฉพาะช่องสถานะอย่างรวดเร็ว
+ * 4. toggleStatus (สถานะงาน: ยังไม่ทำ / ทำแล้ว)
  */
 function handleToggleStatus_(payload) {
   var rowIndex = Number(payload.rowIndex);
   var newStatus = String(payload.status || "").trim();
-  var statusColName = String(
-    payload.statusColumn || DEFAULT_STATUS_COLUMN
-  ).trim();
+  var statusColName = String(payload.statusColumn || "สถานะงาน").trim();
 
   if (!rowIndex || rowIndex < 2) {
     return { ok: false, error: "rowIndex ไม่ถูกต้อง" };
@@ -295,8 +297,7 @@ function handleToggleStatus_(payload) {
 
   try {
     var sheet = getTargetSheet_();
-    var colIndex = ensureStatusColumn_(sheet, statusColName);
-
+    var colIndex = ensureColumn_(sheet, statusColName, ["สถานะงาน", "สถานะ", "status"]);
     sheet.getRange(rowIndex, colIndex).setValue(newStatus);
     SpreadsheetApp.flush();
 
@@ -304,7 +305,75 @@ function handleToggleStatus_(payload) {
       ok: true,
       rowIndex: rowIndex,
       status: newStatus,
-      message: "เปลี่ยนสถานะเรียบร้อยแล้ว",
+      message: "เปลี่ยนสถานะงานเรียบร้อยแล้ว",
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 5. updatePayment (อัปเดตยอดรวม, ยอดจ่ายแล้ว และสถานะการจ่ายเงิน)
+ */
+function handleUpdatePayment_(payload) {
+  var rowIndex = Number(payload.rowIndex);
+  if (!rowIndex || rowIndex < 2) {
+    return { ok: false, error: "rowIndex ไม่ถูกต้อง" };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  try {
+    var sheet = getTargetSheet_();
+    var headers = getHeaders_(sheet);
+
+    var totalVal = payload.totalAmount !== undefined ? Number(payload.totalAmount) : null;
+    var paidVal = payload.paidAmount !== undefined ? Number(payload.paidAmount) : null;
+    var payStatus = String(payload.paymentStatus || "").trim();
+
+    // เช็กว่าชีตเป็นโครงสร้างใหม่ (มีคอลัมน์ ยอดรวม / จ่ายแล้ว / สถานะการจ่ายเงิน) หรือโครงสร้างเก่า (มีแค่ ชำระเงิน)
+    var hasCleanPaymentCols =
+      headers.indexOf("สถานะการจ่ายเงิน") !== -1 ||
+      headers.indexOf("จ่ายแล้ว") !== -1;
+
+    if (hasCleanPaymentCols) {
+      if (totalVal !== null && !isNaN(totalVal)) {
+        var totalCol = ensureColumn_(sheet, "ยอดรวม", []);
+        sheet.getRange(rowIndex, totalCol).setValue(totalVal);
+      }
+      if (paidVal !== null && !isNaN(paidVal)) {
+        var paidCol = ensureColumn_(sheet, "จ่ายแล้ว", []);
+        sheet.getRange(rowIndex, paidCol).setValue(paidVal);
+      }
+      if (payStatus) {
+        var payStatusCol = ensureColumn_(sheet, "สถานะการจ่ายเงิน", []);
+        sheet.getRange(rowIndex, payStatusCol).setValue(payStatus);
+      }
+    } else {
+      // โครงสร้างชีตเก่า: อัปเดตคอลัมน์ "ชำระเงิน" เป็นข้อความที่อ่านง่ายและระบบแปลงกลับได้แม่นยำ
+      var legacyCol = ensureColumn_(sheet, "ชำระเงิน", ["ชำระเงิน"]);
+      var parts = [];
+      if (totalVal !== null && !isNaN(totalVal) && totalVal > 0) {
+        parts.push("ยอด " + totalVal);
+      }
+      if (payStatus === "จ่ายครบแล้ว") {
+        parts.push("จ่ายครบแล้ว" + (paidVal ? " " + paidVal : ""));
+      } else if (payStatus === "จ่ายบางส่วน") {
+        parts.push("จ่ายแล้ว " + (paidVal || 0));
+      } else {
+        parts.push("ยังไม่จ่าย");
+      }
+      sheet.getRange(rowIndex, legacyCol).setValue(parts.join(" "));
+    }
+
+    SpreadsheetApp.flush();
+
+    return {
+      ok: true,
+      rowIndex: rowIndex,
+      paymentStatus: payStatus,
+      message: "อัปเดตการชำระเงินเรียบร้อยแล้ว",
     };
   } finally {
     lock.releaseLock();
@@ -327,7 +396,7 @@ function doGet(e) {
 }
 
 /**
- * HTTP POST Handler (รับ text/plain;charset=utf-8 JSON string เพื่อเลี่ยง CORS Preflight)
+ * HTTP POST Handler (text/plain;charset=utf-8 JSON string เพื่อเลี่ยง CORS Preflight)
  */
 function doPost(e) {
   try {
@@ -347,6 +416,9 @@ function doPost(e) {
     if (action === "toggleStatus") {
       return jsonResponse_(handleToggleStatus_(payload));
     }
+    if (action === "updatePayment") {
+      return jsonResponse_(handleUpdatePayment_(payload));
+    }
 
     return jsonResponse_({
       ok: false,
@@ -355,4 +427,224 @@ function doPost(e) {
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message || String(err) });
   }
+}
+
+/* ============================================================================
+ * ฟังก์ชันจัดระเบียบ Google Sheet ให้เป็นระบบ (กด Run ครั้งเดียวใน Apps Script)
+ * - สำรองชีตเดิมไว้ที่แท็บ "Backup_เดิม" อัตโนมัติ (ข้อมูลเก่าไม่หาย)
+ * - รวมแถวช่อเพิ่มเติมของลูกค้าคนเดียวกันให้อยู่ในออเดอร์เดียวกัน
+ * - แปลงวันที่ภาษาไทย (เช่น "10 ธค.69") เป็น YYYY-MM-DD (เช่น "2026-12-10")
+ * - แยกช่อง ยอดรวม / จ่ายแล้ว / สถานะการจ่ายเงิน / สถานะงาน อย่างชัดเจน
+ * ============================================================================ */
+
+function parseThaiDateToISO_(raw) {
+  var s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+  var months = {
+    "มค": 1, "ม.ค": 1, "มกราคม": 1,
+    "กพ": 2, "ก.พ": 2, "กุมภาพันธ์": 2,
+    "มีค": 3, "มี.ค": 3, "มีนาคม": 3,
+    "เมย": 4, "เม.ย": 4, "เมษายน": 4,
+    "พค": 5, "พ.ค": 5, "พฤษภาคม": 5,
+    "มิย": 6, "มิ.ย": 6, "มิถุนายน": 6,
+    "กค": 7, "ก.ค": 7, "กรกฎาคม": 7,
+    "สค": 8, "ส.ค": 8, "สิงหาคม": 8,
+    "กย": 9, "ก.ย": 9, "กันยายน": 9,
+    "ตค": 10, "ต.ค": 10, "ตุลาคม": 10,
+    "พย": 11, "พ.ย": 11, "พฤศจิกายน": 11,
+    "ธค": 12, "ธ.ค": 12, "ธันวาคม": 12,
+  };
+
+  var m = s.match(/(\d{1,2})\s*([ก-ฮ\.]+)\s*(\d{2,4})?/);
+  if (!m) return s;
+
+  var day = parseInt(m[1], 10);
+  var mKey = m[2].replace(/\.+$/, "");
+  var month = months[mKey] || months[m[2]];
+  if (!month) return s;
+
+  var year = new Date().getFullYear();
+  if (m[3]) {
+    var yNum = parseInt(m[3], 10);
+    if (yNum < 100) {
+      // พ.ศ. 2 หลัก เช่น 69 -> 2569 -> ค.ศ. 2026
+      year = 2500 + yNum - 543;
+    } else if (yNum > 2400) {
+      year = yNum - 543;
+    } else {
+      year = yNum;
+    }
+  }
+
+  var mm = month < 10 ? "0" + month : String(month);
+  var dd = day < 10 ? "0" + day : String(day);
+  return year + "-" + mm + "-" + dd;
+}
+
+function parseLegacyPayment_(raw) {
+  var s = String(raw || "").trim();
+  var total = 0;
+  var paid = 0;
+  var status = "ยังไม่จ่าย";
+
+  if (!s) return { total: 0, paid: 0, status: status };
+
+  // หาผลรวมหลังเครื่องหมาย = ก่อน (เช่น ยอด589+199=788)
+  var eqMatch = s.match(/=\s*(\d+(?:\.\d+)?)/);
+  if (eqMatch) {
+    total = Number(eqMatch[1]);
+  } else {
+    var totalMatch = s.match(/(?:ยอดรวม|ยอด)\s*(\d+(?:\.\d+)?)/);
+    if (totalMatch) {
+      total = Number(totalMatch[1]);
+    } else {
+      var firstNum = s.match(/(\d+(?:\.\d+)?)/);
+      if (firstNum) total = Number(firstNum[1]);
+    }
+  }
+
+  var paidMatch = s.match(/(?:จ่ายแล้ว|มัดจำ|โอนแล้ว)\s*(\d+(?:\.\d+)?)/);
+  if (paidMatch) {
+    paid = Number(paidMatch[1]);
+  } else if (s.indexOf("จ่ายครบ") !== -1 || s.indexOf("โอนครบ") !== -1) {
+    paid = total;
+  }
+
+  if (total > 0 && paid >= total) {
+    status = "จ่ายครบแล้ว";
+    paid = total;
+  } else if (paid > 0) {
+    status = "จ่ายบางส่วน";
+  } else {
+    status = "ยังไม่จ่าย";
+  }
+
+  return { total: total, paid: paid, status: status };
+}
+
+function migrateToCleanSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = getTargetSheet_();
+  var headers = getHeaders_(sheet);
+
+  // ถ้าเป็นโครงสร้างใหม่อยู่แล้ว ไม่ต้องรันซ้ำ
+  if (headers.indexOf("รหัสออเดอร์") !== -1 && headers.indexOf("รายการช่อ") !== -1) {
+    SpreadsheetApp.getUi().alert("ชีตนี้ถูกจัดระเบียบเป็นโครงสร้างใหม่เรียบร้อยแล้วครับ!");
+    return;
+  }
+
+  // 1. สำรองชีตเดิมไว้ก่อน (กันข้อมูลหาย 100%)
+  var backupName = "Backup_เดิม";
+  if (ss.getSheetByName(backupName)) {
+    backupName = "Backup_เดิม_" + Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyyMMdd_HHmm");
+  }
+  sheet.copyTo(ss).setName(backupName);
+
+  // 2. อ่านข้อมูลเดิมทั้งหมด
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  var values = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, lastCol).getValues() : [];
+
+  function colIdx(name) {
+    return headers.indexOf(name);
+  }
+
+  var iId = colIdx("ลำดับ");
+  var iName = colIdx("ชื่อลูกค้า");
+  var iChannel = colIdx("ช่องทางติดต่อ");
+  var iSize = colIdx("ช่อsize");
+  var iDetail = colIdx("ออเดอร์ (ลักษณะคำสั่งซื้อ)");
+  var iCard = colIdx("การ์ด");
+  var iDate = colIdx("วันที่รับ");
+  var iDelivery = colIdx("จัดส่ง/รับเอง เวลา");
+  var iPay = colIdx("ชำระเงิน");
+  var iStatus = colIdx("สถานะ");
+
+  var grouped = [];
+  var current = null;
+
+  for (var r = 0; r < values.length; r++) {
+    var row = values[r];
+    var name = iName !== -1 ? String(row[iName] || "").trim() : "";
+    var size = iSize !== -1 ? String(row[iSize] || "").trim() : "";
+    var detail = iDetail !== -1 ? String(row[iDetail] || "").trim() : "";
+    var card = iCard !== -1 ? String(row[iCard] || "").trim() : "";
+
+    // ข้ามแถวว่างสนิท
+    if (!name && !size && !detail && !card) continue;
+
+    var bouquetLine =
+      "• " +
+      (size ? "[" + size + "] " : "") +
+      (detail || "-") +
+      (card ? " | การ์ด: " + card : "");
+
+    if (name !== "" || !current) {
+      var rawId = iId !== -1 ? String(row[iId] || "").trim() : "";
+      var num = parseInt(rawId, 10);
+      var orderNum = !isNaN(num) ? num : grouped.length + 1;
+      var pad = orderNum < 10 ? "00" + orderNum : orderNum < 100 ? "0" + orderNum : String(orderNum);
+
+      var payParsed = parseLegacyPayment_(iPay !== -1 ? row[iPay] : "");
+      var rawStatus = iStatus !== -1 ? String(row[iStatus] || "").trim() : "";
+
+      current = {
+        orderId: "ORD-" + pad,
+        date: parseThaiDateToISO_(iDate !== -1 ? row[iDate] : ""),
+        delivery: iDelivery !== -1 ? String(row[iDelivery] || "").trim() : "",
+        customer: name || "ไม่ระบุชื่อ",
+        channel: iChannel !== -1 ? String(row[iChannel] || "").trim() : "",
+        bouquets: [bouquetLine],
+        total: payParsed.total,
+        paid: payParsed.paid,
+        payStatus: payParsed.status,
+        workStatus: rawStatus || "ยังไม่ทำ",
+        note: "",
+      };
+      grouped.push(current);
+    } else {
+      // แถวช่อเพิ่มเติมของลูกค้าคนก่อนหน้า -> รวมเข้าออเดอร์เดียวกัน!
+      current.bouquets.push(bouquetLine);
+    }
+  }
+
+  // 3. ล้างชีตหลักแล้วเขียนหัวตารางใหม่ + ข้อมูลที่จัดระเบียบแล้ว
+  sheet.clear();
+  sheet.getRange(1, 1, 1, CLEAN_HEADERS.length).setValues([CLEAN_HEADERS]);
+  sheet
+    .getRange(1, 1, 1, CLEAN_HEADERS.length)
+    .setBackground("#F8C8DC")
+    .setFontColor("#3D2C2E")
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center");
+  sheet.setFrozenRows(1);
+
+  if (grouped.length > 0) {
+    var outRows = grouped.map(function (o) {
+      return [
+        o.orderId,
+        o.date,
+        o.delivery,
+        o.customer,
+        o.channel,
+        o.bouquets.length,
+        o.bouquets.join("\n"),
+        o.total,
+        o.paid,
+        o.payStatus,
+        o.workStatus,
+        o.note,
+      ];
+    });
+    sheet.getRange(2, 1, outRows.length, CLEAN_HEADERS.length).setValues(outRows);
+    // ตั้งค่า Wrap text คอลัมน์รายการช่อ และจัดรูปแบบตัวเลขยอดเงิน
+    sheet.getRange(2, 7, outRows.length, 1).setWrap(true);
+    sheet.getRange(2, 8, outRows.length, 2).setNumberFormat("#,##0");
+  }
+
+  sheet.autoResizeColumns(1, CLEAN_HEADERS.length);
+  sheet.setColumnWidth(7, 360);
+  SpreadsheetApp.flush();
 }

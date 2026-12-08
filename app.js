@@ -2,21 +2,12 @@
   "use strict";
 
   const CONFIG = window.APP_CONFIG || {};
-  const COLS = CONFIG.COLUMNS || {
-    orderId: "ลำดับ",
-    customerName: "ชื่อลูกค้า",
-    contactChannel: "ช่องทางติดต่อ",
-    bouquetSize: "ช่อsize",
-    flowerDetails: "ออเดอร์ (ลักษณะคำสั่งซื้อ)",
-    cardMessage: "การ์ด",
-    deliveryDate: "วันที่รับ",
-    deliveryMethod: "จัดส่ง/รับเอง เวลา",
-    paymentStatus: "ชำระเงิน",
-    status: "สถานะ",
-  };
-
   const STATUS_PENDING = CONFIG.STATUS_VALUES?.PENDING || "ยังไม่ทำ";
   const STATUS_DONE = CONFIG.STATUS_VALUES?.DONE || "ทำแล้ว";
+  const PAY_UNPAID = CONFIG.PAYMENT_VALUES?.UNPAID || "ยังไม่จ่าย";
+  const PAY_PARTIAL = CONFIG.PAYMENT_VALUES?.PARTIAL || "จ่ายบางส่วน";
+  const PAY_PAID = CONFIG.PAYMENT_VALUES?.PAID || "จ่ายครบแล้ว";
+
   const DONE_KEYWORDS = (
     CONFIG.DONE_STATUS_KEYWORDS || [
       "ทำแล้ว",
@@ -30,25 +21,66 @@
     ]
   ).map((k) => k.toLowerCase());
 
-  const DEMO_STORAGE_KEY = "pastel_ifloral_demo_orders_v2";
-  const PIN_SESSION_KEY = "pastel_ifloral_pin_unlocked";
+  const THAI_MONTHS = [
+    "มกราคม",
+    "กุมภาพันธ์",
+    "มีนาคม",
+    "เมษายน",
+    "พฤษภาคม",
+    "มิถุนายน",
+    "กรกฎาคม",
+    "สิงหาคม",
+    "กันยายน",
+    "ตุลาคม",
+    "พฤศจิกายน",
+    "ธันวาคม",
+  ];
 
+  const THAI_MONTHS_SHORT = [
+    "ม.ค.",
+    "ก.พ.",
+    "มี.ค.",
+    "เม.ย.",
+    "พ.ค.",
+    "มิ.ย.",
+    "ก.ค.",
+    "ส.ค.",
+    "ก.ย.",
+    "ต.ค.",
+    "พ.ย.",
+    "ธ.ค.",
+  ];
+
+  const DEMO_STORAGE_KEY = "pastel_ifloral_demo_v3";
+  const PIN_SESSION_KEY = "pastel_ifloral_pin_unlocked";
   const isDemoMode = !CONFIG.API_URL || CONFIG.API_URL.trim() === "";
 
-  // Application State
+  const nowDate = new Date();
+
   const state = {
-    headers: Object.values(COLS),
-    orders: [],
+    isCleanSchema: true,
+    headers: [],
+    orders: [], // Normalized order objects
+    viewYear: nowDate.getFullYear(),
+    viewMonth: nowDate.getMonth(), // 0-11
+    scopeMode: "month", // 'month' | 'all'
+    selectedDate: null, // 'YYYY-MM-DD' or null
+    calendarVisible: true,
     filter: "all", // 'all' | 'pending' | 'done'
+    payFilter: "all", // 'all' | 'unpaid' | 'partial' | 'paid'
     search: "",
     loading: false,
     saving: false,
     togglingRow: null,
     activeDetailRow: null,
-    editingOrder: null, // null = create mode, object = edit mode
+    activePaymentOrder: null,
+    paymentSelectedStatus: PAY_UNPAID,
+    editingOrder: null,
+    formBouquets: [],
+    formPayStatus: PAY_UNPAID,
+    didInitialMonthPick: false,
   };
 
-  // DOM Elements
   const el = {
     pinOverlay: document.getElementById("pin-overlay"),
     pinForm: document.getElementById("pin-form"),
@@ -57,11 +89,12 @@
 
     shopName: document.getElementById("shop-name"),
     shopSubtitle: document.getElementById("shop-subtitle"),
-    syncBadge: document.getElementById("sync-badge"),
     syncBadgeText: document.getElementById("sync-badge-text"),
     demoBanner: document.getElementById("demo-banner"),
     btnResetDemo: document.getElementById("btn-reset-demo"),
 
+    btnToggleCalendar: document.getElementById("btn-toggle-calendar"),
+    iosCalendarCard: document.getElementById("ios-calendar-card"),
     btnRefresh: document.getElementById("btn-refresh"),
     refreshIcon: document.getElementById("refresh-icon"),
     btnAddDesktop: document.getElementById("btn-add-desktop"),
@@ -69,9 +102,28 @@
     btnEmptyAdd: document.getElementById("btn-empty-add"),
     btnRetry: document.getElementById("btn-retry"),
 
+    btnPrevMonth: document.getElementById("btn-prev-month"),
+    btnNextMonth: document.getElementById("btn-next-month"),
+    btnToggleScope: document.getElementById("btn-toggle-scope"),
+    monthLabel: document.getElementById("month-label"),
+    monthScopeHint: document.getElementById("month-scope-hint"),
+
+    revPaid: document.getElementById("rev-paid"),
+    revTotal: document.getElementById("rev-total"),
+    revPercent: document.getElementById("rev-percent"),
+    revProgress: document.getElementById("rev-progress"),
+    revRemaining: document.getElementById("rev-remaining"),
+    revBouquetCount: document.getElementById("rev-bouquet-count"),
+
     statTotal: document.getElementById("stat-total"),
     statPending: document.getElementById("stat-pending"),
     statDone: document.getElementById("stat-done"),
+
+    btnCalToday: document.getElementById("btn-cal-today"),
+    calendarGrid: document.getElementById("calendar-grid"),
+    selectedDateBar: document.getElementById("selected-date-bar"),
+    selectedDateText: document.getElementById("selected-date-text"),
+    btnClearDate: document.getElementById("btn-clear-date"),
 
     searchInput: document.getElementById("search-input"),
     btnClearSearch: document.getElementById("btn-clear-search"),
@@ -86,16 +138,38 @@
 
     detailSheet: document.getElementById("detail-sheet"),
     detailStatusBadge: document.getElementById("detail-status-badge"),
+    detailPayBadge: document.getElementById("detail-pay-badge"),
     detailOrderId: document.getElementById("detail-order-id"),
     detailTitle: document.getElementById("detail-title"),
     detailBody: document.getElementById("detail-body"),
     btnDetailToggle: document.getElementById("btn-detail-toggle"),
+    btnDetailPayment: document.getElementById("btn-detail-payment"),
     btnDetailEdit: document.getElementById("btn-detail-edit"),
+
+    paymentSheet: document.getElementById("payment-sheet"),
+    paymentSheetCustomer: document.getElementById("payment-sheet-customer"),
+    paymentForm: document.getElementById("payment-form"),
+    payTotalInput: document.getElementById("pay-total-input"),
+    payPaidInput: document.getElementById("pay-paid-input"),
+    payRemainingPreview: document.getElementById("pay-remaining-preview"),
+    btnSavePayment: document.getElementById("btn-save-payment"),
+    paySpinner: document.getElementById("pay-spinner"),
+    paySaveText: document.getElementById("pay-save-text"),
 
     formSheet: document.getElementById("form-sheet"),
     formTitle: document.getElementById("form-title"),
     orderForm: document.getElementById("order-form"),
-    formFields: document.getElementById("form-fields"),
+    fCustomer: document.getElementById("f-customer"),
+    fChannel: document.getElementById("f-channel"),
+    fDate: document.getElementById("f-date"),
+    fDelivery: document.getElementById("f-delivery"),
+    btnAddBouquet: document.getElementById("btn-add-bouquet"),
+    bouquetsContainer: document.getElementById("bouquets-container"),
+    fTotal: document.getElementById("f-total"),
+    fPaid: document.getElementById("f-paid"),
+    fRemaining: document.getElementById("f-remaining"),
+    fStatus: document.getElementById("f-status"),
+    fNote: document.getElementById("f-note"),
     btnSaveOrder: document.getElementById("btn-save-order"),
     saveSpinner: document.getElementById("save-spinner"),
     saveBtnText: document.getElementById("save-btn-text"),
@@ -104,7 +178,7 @@
   };
 
   // =========================================================================
-  // Utility Helpers
+  // Utility & Parsing Helpers
   // =========================================================================
 
   function escapeHtml(str) {
@@ -117,50 +191,179 @@
       .replace(/'/g, "&#39;");
   }
 
-  function isOrderDone(order) {
-    const statusKey = resolveColumnKey("status");
-    const raw = String(order[statusKey] || "").trim().toLowerCase();
-    if (!raw) return false;
-    return DONE_KEYWORDS.some((kw) => raw === kw || raw.includes(kw));
+  function formatMoney(n) {
+    const num = Number(n) || 0;
+    return `฿${num.toLocaleString("th-TH")}`;
   }
 
-  function resolveColumnKey(semanticName) {
-    const configured = COLS[semanticName];
-    if (configured && state.headers.includes(configured)) {
-      return configured;
+  function toISODate(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+    const d = String(dateObj.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function getOffsetISO(daysOffset) {
+    const d = new Date();
+    d.setDate(d.getDate() + daysOffset);
+    return toISODate(d);
+  }
+
+  function parseThaiDateToISO(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+
+    const monthMap = {
+      มค: 1, "ม.ค": 1, มกราคม: 1,
+      กพ: 2, "ก.พ": 2, กุมภาพันธ์: 2,
+      มีค: 3, "มี.ค": 3, มีนาคม: 3,
+      เมย: 4, "เม.ย": 4, เมษายน: 4,
+      พค: 5, "พ.ค": 5, พฤษภาคม: 5,
+      มิย: 6, "มิ.ย": 6, มิถุนายน: 6,
+      กค: 7, "ก.ค": 7, กรกฎาคม: 7,
+      สค: 8, "ส.ค": 8, สิงหาคม: 8,
+      กย: 9, "ก.ย": 9, กันยายน: 9,
+      ตค: 10, "ต.ค": 10, ตุลาคม: 10,
+      พย: 11, "พ.ย": 11, พฤศจิกายน: 11,
+      ธค: 12, "ธ.ค": 12, ธันวาคม: 12,
+    };
+
+    const m = s.match(/(\d{1,2})\s*([ก-ฮ\.]+)\s*(\d{2,4})?/);
+    if (!m) return "";
+
+    const day = parseInt(m[1], 10);
+    const key = m[2].replace(/\.+$/, "");
+    const month = monthMap[key] || monthMap[m[2]];
+    if (!month || day < 1 || day > 31) return "";
+
+    let year = new Date().getFullYear();
+    if (m[3]) {
+      const yNum = parseInt(m[3], 10);
+      if (yNum < 100) year = 2500 + yNum - 543;
+      else if (yNum > 2400) year = yNum - 543;
+      else year = yNum;
     }
-    if (configured) {
-      const lower = configured.toLowerCase();
-      const found = state.headers.find((h) => h.toLowerCase() === lower);
-      if (found) return found;
-    }
-    return configured || semanticName;
+
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(
+      2,
+      "0"
+    )}`;
   }
 
-  function getField(order, semanticName) {
-    const key = resolveColumnKey(semanticName);
-    const val = order[key];
-    return val === null || val === undefined ? "" : String(val).trim();
+  function formatThaiDateDisplay(iso, fallbackRaw = "") {
+    if (!iso) return fallbackRaw || "";
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return fallbackRaw || iso;
+    const y = parseInt(m[1], 10) + 543;
+    const mo = parseInt(m[2], 10) - 1;
+    const d = parseInt(m[3], 10);
+    return `${d} ${THAI_MONTHS_SHORT[mo]} ${String(y).slice(-2)}`;
   }
 
-  function formatDisplayDate(raw) {
-    if (!raw) return "";
-    const str = String(raw).trim();
-    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) {
-      const year = parseInt(isoMatch[1], 10);
-      const month = parseInt(isoMatch[2], 10) - 1;
-      const day = parseInt(isoMatch[3], 10);
-      const d = new Date(year, month, day);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleDateString("th-TH", {
-          day: "numeric",
-          month: "short",
-          year: "2-digit",
-        });
+  function formatThaiDateLong(iso) {
+    const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return iso;
+    const y = parseInt(m[1], 10) + 543;
+    const mo = parseInt(m[2], 10) - 1;
+    const d = parseInt(m[3], 10);
+    return `${d} ${THAI_MONTHS[mo]} ${y}`;
+  }
+
+  function parseLegacyPayment(raw) {
+    const s = String(raw || "").trim();
+    let total = 0;
+    let paid = 0;
+    let status = PAY_UNPAID;
+
+    if (!s) return { total: 0, paid: 0, status };
+
+    const eqMatch = s.match(/=\s*(\d+(?:\.\d+)?)/);
+    if (eqMatch) {
+      total = Number(eqMatch[1]);
+    } else {
+      const totalMatch = s.match(/(?:ยอดรวม|ยอด)\s*(\d+(?:\.\d+)?)/);
+      if (totalMatch) total = Number(totalMatch[1]);
+      else {
+        const firstNum = s.match(/(\d+(?:\.\d+)?)/);
+        if (firstNum) total = Number(firstNum[1]);
       }
     }
-    return str;
+
+    const paidMatch = s.match(/(?:จ่ายแล้ว|มัดจำ|โอนแล้ว)\s*(\d+(?:\.\d+)?)/);
+    if (paidMatch) {
+      paid = Number(paidMatch[1]);
+    } else if (s.includes("จ่ายครบ") || s.includes("โอนครบ")) {
+      paid = total;
+    }
+
+    if (total > 0 && paid >= total) {
+      status = PAY_PAID;
+      paid = total;
+    } else if (paid > 0) {
+      status = PAY_PARTIAL;
+    } else {
+      status = PAY_UNPAID;
+    }
+
+    return { total, paid, status };
+  }
+
+  function computePayStatus(total, paid, explicitStatus = "") {
+    const t = Number(total) || 0;
+    const p = Number(paid) || 0;
+    if (explicitStatus === PAY_PAID) return PAY_PAID;
+    if (explicitStatus === PAY_PARTIAL && p > 0) return PAY_PARTIAL;
+    if (t > 0 && p >= t) return PAY_PAID;
+    if (p > 0) return PAY_PARTIAL;
+    return PAY_UNPAID;
+  }
+
+  function parseBouquetLines(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return [{ size: "", detail: "", card: "" }];
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        let cleaned = line.replace(/^[•\-\d\)\.\s]+/, "").trim();
+        let size = "";
+        let card = "";
+
+        const sizeMatch = cleaned.match(/^\[([^\]]+)\]\s*/);
+        if (sizeMatch) {
+          size = sizeMatch[1].trim();
+          cleaned = cleaned.slice(sizeMatch[0].length).trim();
+        }
+
+        const cardIdx = cleaned.indexOf("| การ์ด:");
+        if (cardIdx !== -1) {
+          card = cleaned.slice(cardIdx + "| การ์ด:".length).trim();
+          cleaned = cleaned.slice(0, cardIdx).trim();
+        }
+
+        return { size, detail: cleaned === "-" ? "" : cleaned, card };
+      });
+  }
+
+  function serializeBouquets(bouquets) {
+    return bouquets
+      .filter((b) => b.size || b.detail || b.card)
+      .map((b) => {
+        const sizePart = b.size ? `[${b.size.trim()}] ` : "";
+        const detailPart = b.detail ? b.detail.trim() : "-";
+        const cardPart = b.card ? ` | การ์ด: ${b.card.trim()}` : "";
+        return `• ${sizePart}${detailPart}${cardPart}`;
+      })
+      .join("\n");
+  }
+
+  function isWorkDone(statusText) {
+    const raw = String(statusText || "").trim().toLowerCase();
+    if (!raw) return false;
+    return DONE_KEYWORDS.some((kw) => raw === kw || raw.includes(kw));
   }
 
   function showToast(message, type = "success") {
@@ -169,11 +372,7 @@
       error: "bg-rose-100 text-rose-800 border-rose-200",
       info: "bg-lavender-100 text-lavender-700 border-purple-200",
     };
-    const icons = {
-      success: "✓",
-      error: "!",
-      info: "✦",
-    };
+    const icons = { success: "✓", error: "!", info: "✦" };
 
     const toast = document.createElement("div");
     toast.className = `toast-enter pointer-events-auto flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium shadow-lg ${
@@ -195,144 +394,170 @@
     }, 3000);
   }
 
-  // Enrich continuation rows (blank ชื่อลูกค้า) with previous customer name for display & search
-  function enrichContinuationRows(orders) {
-    let lastCustomer = "";
-    let lastOrderId = "";
-    let lastChannel = "";
+  // =========================================================================
+  // Dual-Schema Normalizer (รองรับทั้งชีตใหม่ 12 คอลัมน์ และชีตเดิม 9 คอลัมน์)
+  // =========================================================================
 
-    const sortedByRow = [...orders].sort(
+  function normalizeSheetRows(headers, rawRows) {
+    const clean =
+      headers.includes("รหัสออเดอร์") && headers.includes("รายการช่อ");
+    state.isCleanSchema = clean;
+
+    if (clean) {
+      return rawRows.map((r) => {
+        const bouquets = parseBouquetLines(r["รายการช่อ"]);
+        const totalAmount = Number(String(r["ยอดรวม"] || 0).replace(/[,฿\s]/g, "")) || 0;
+        const paidAmount = Number(String(r["จ่ายแล้ว"] || 0).replace(/[,฿\s]/g, "")) || 0;
+        const paymentStatus = computePayStatus(
+          totalAmount,
+          paidAmount,
+          String(r["สถานะการจ่ายเงิน"] || "").trim()
+        );
+        const dateISO = parseThaiDateToISO(r["วันที่รับ"]);
+        const workStatus = String(r["สถานะงาน"] || STATUS_PENDING).trim() || STATUS_PENDING;
+
+        return {
+          rowIndex: Number(r.rowIndex),
+          orderId: String(r["รหัสออเดอร์"] || "").trim() || `#${r.rowIndex - 1}`,
+          dateISO,
+          dateRaw: String(r["วันที่รับ"] || "").trim(),
+          deliveryMethod: String(r["เวลา/วิธีจัดส่ง"] || "").trim(),
+          customerName: String(r["ชื่อลูกค้า"] || "").trim() || "ไม่ระบุชื่อ",
+          contactChannel: String(r["ช่องทางติดต่อ"] || "").trim(),
+          bouquets,
+          bouquetCount: Number(r["จำนวนช่อ"]) || bouquets.length || 1,
+          totalAmount,
+          paidAmount,
+          paymentStatus,
+          workStatus,
+          note: String(r["หมายเหตุ"] || "").trim(),
+          raw: r,
+        };
+      });
+    }
+
+    // Legacy 9-column sheet: group continuation rows under their parent customer!
+    const grouped = [];
+    let current = null;
+
+    const sorted = [...rawRows].sort(
       (a, b) => (Number(a.rowIndex) || 0) - (Number(b.rowIndex) || 0)
     );
 
-    sortedByRow.forEach((order) => {
-      const name = getField(order, "customerName");
-      const oid = getField(order, "orderId");
-      const ch = getField(order, "contactChannel");
+    for (const r of sorted) {
+      const name = String(r["ชื่อลูกค้า"] || "").trim();
+      const size = String(r["ช่อsize"] || "").trim();
+      const detail = String(r["ออเดอร์ (ลักษณะคำสั่งซื้อ)"] || "").trim();
+      const card = String(r["การ์ด"] || "").trim();
 
-      if (name) {
-        lastCustomer = name;
-        lastOrderId = oid;
-        lastChannel = ch;
-        order._isContinuation = false;
-        order._parentCustomer = "";
-        order._parentOrderId = "";
-        order._parentChannel = "";
+      if (name || !current) {
+        const pay = parseLegacyPayment(r["ชำระเงิน"]);
+        const dateISO = parseThaiDateToISO(r["วันที่รับ"]);
+        const statusCol = headers.find(
+          (h) => h.includes("สถานะ") || h.toLowerCase().includes("status")
+        );
+        const workStatus =
+          (statusCol ? String(r[statusCol] || "").trim() : "") || STATUS_PENDING;
+
+        current = {
+          rowIndex: Number(r.rowIndex),
+          orderId: String(r["ลำดับ"] || "").trim()
+            ? `#${String(r["ลำดับ"]).trim()}`
+            : `#${grouped.length + 1}`,
+          dateISO,
+          dateRaw: String(r["วันที่รับ"] || "").trim(),
+          deliveryMethod: String(r["จัดส่ง/รับเอง เวลา"] || "").trim(),
+          customerName: name || "ไม่ระบุชื่อ",
+          contactChannel: String(r["ช่องทางติดต่อ"] || "").trim(),
+          bouquets: [{ size, detail, card }],
+          bouquetCount: 1,
+          totalAmount: pay.total,
+          paidAmount: pay.paid,
+          paymentStatus: pay.status,
+          workStatus,
+          note: "",
+          raw: r,
+        };
+        grouped.push(current);
       } else {
-        order._isContinuation = Boolean(lastCustomer);
-        order._parentCustomer = lastCustomer;
-        order._parentOrderId = lastOrderId;
-        order._parentChannel = lastChannel;
+        // Continuation row -> attach as another bouquet on the same order!
+        current.bouquets.push({ size, detail, card });
+        current.bouquetCount = current.bouquets.length;
       }
-    });
+    }
 
-    return sortedByRow;
+    return grouped;
   }
 
   // =========================================================================
-  // Demo Mode Data Layer (ตรงกับโครงสร้างชีตจริงของ Pastel.ifloral)
+  // Demo Mode Data
   // =========================================================================
 
-  function createSampleOrders() {
+  function createDemoRows() {
+    const y = nowDate.getFullYear();
+    const m = String(nowDate.getMonth() + 1).padStart(2, "0");
     return [
       {
         rowIndex: 2,
-        [COLS.orderId]: "1",
-        [COLS.customerName]: "K.Yam",
-        [COLS.contactChannel]: "line @",
-        [COLS.bouquetSize]: "ช่อฝากจัด 200",
-        [COLS.flowerDetails]:
-          "จัดช่อดอกกำมะหยี่ กุหลาบสีแดง โฟมขาว ไม่ต้องเติมอยากได้ดอกที่ทำเอง เติมแค่โฟมให้ใหญ่ขึ้น",
-        [COLS.cardMessage]: "",
-        [COLS.deliveryDate]: "10 ธค.69",
-        [COLS.deliveryMethod]: "จัดส่งค่ะ",
-        [COLS.paymentStatus]: "ยอดรวม 550 จ่ายแล้ว 250",
-        [COLS.status]: STATUS_PENDING,
+        "รหัสออเดอร์": "ORD-001",
+        "วันที่รับ": `${y}-${m}-10`,
+        "เวลา/วิธีจัดส่ง": "จัดส่งค่ะ",
+        "ชื่อลูกค้า": "K.Yam",
+        "ช่องทางติดต่อ": "line @",
+        "จำนวนช่อ": 2,
+        "รายการช่อ":
+          "• [ช่อฝากจัด 200] จัดช่อดอกกำมะหยี่ กุหลาบสีแดง โฟมขาว\n• [ช่อเงินช่อเปล่า 350] ช่อเงินเปล่า สีเทา ซอง3x6 50 ใบ",
+        "ยอดรวม": 550,
+        "จ่ายแล้ว": 250,
+        "สถานะการจ่ายเงิน": PAY_PARTIAL,
+        "สถานะงาน": STATUS_PENDING,
+        "หมายเหตุ": "",
       },
       {
         rowIndex: 3,
-        [COLS.orderId]: "",
-        [COLS.customerName]: "",
-        [COLS.contactChannel]: "",
-        [COLS.bouquetSize]: "ช่อเงินช่อเปล่า 350",
-        [COLS.flowerDetails]: "ช่อเงินเปล่า สีเทา ซอง3x6 50 ใบ ช่อสีเทา",
-        [COLS.cardMessage]: "",
-        [COLS.deliveryDate]: "",
-        [COLS.deliveryMethod]: "",
-        [COLS.paymentStatus]: "",
-        [COLS.status]: STATUS_PENDING,
-      },
-      {
-        rowIndex: 4,
-        [COLS.orderId]: "2",
-        [COLS.customerName]: "K. Gamui",
-        [COLS.contactChannel]: "line @",
-        [COLS.bouquetSize]: "L",
-        [COLS.flowerDetails]: "ช่อสีดำ ดอกไม้สีม่วงเข้ม พ่นสีเงิน",
-        [COLS.cardMessage]: "ฝากข้อความ",
-        [COLS.deliveryDate]: "16 ธค.69",
-        [COLS.deliveryMethod]: "จัดส่งค่ะ",
-        [COLS.paymentStatus]: "ยอด 699",
-        [COLS.status]: STATUS_PENDING,
-      },
-      {
-        rowIndex: 5,
-        [COLS.orderId]: "3",
-        [COLS.customerName]: "K.U",
-        [COLS.contactChannel]: "line @",
-        [COLS.bouquetSize]: "ช่อโฟม ml",
-        [COLS.flowerDetails]: "ช่อเจ้าหญิง สีชมพู ขาว ฟ้า ติดเพชร ใส่ลูกปัด",
-        [COLS.cardMessage]: "Congrat",
-        [COLS.deliveryDate]: "23 ธค.69",
-        [COLS.deliveryMethod]: "จัดส่งในระแวกมข",
-        [COLS.paymentStatus]: "ยอด589+199=788 จ่ายแล้ว250",
-        [COLS.status]: STATUS_DONE,
+        "รหัสออเดอร์": "ORD-002",
+        "วันที่รับ": `${y}-${m}-16`,
+        "เวลา/วิธีจัดส่ง": "จัดส่งค่ะ",
+        "ชื่อลูกค้า": "K. Gamui",
+        "ช่องทางติดต่อ": "line @",
+        "จำนวนช่อ": 1,
+        "รายการช่อ": "• [L] ช่อสีดำ ดอกไม้สีม่วงเข้ม พ่นสีเงิน | การ์ด: ฝากข้อความ",
+        "ยอดรวม": 699,
+        "จ่ายแล้ว": 699,
+        "สถานะการจ่ายเงิน": PAY_PAID,
+        "สถานะงาน": STATUS_DONE,
+        "หมายเหตุ": "",
       },
     ];
   }
 
-  function loadDemoOrders() {
+  function loadDemoRows() {
     try {
       const saved = localStorage.getItem(DEMO_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) {
-      // ignore storage errors
-    }
-    const sample = createSampleOrders();
-    saveDemoOrders(sample);
-    return sample;
+      if (saved) return JSON.parse(saved);
+    } catch (_) {}
+    const rows = createDemoRows();
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(rows));
+    return rows;
   }
 
-  function saveDemoOrders(orders) {
+  function saveDemoRows(rows) {
     try {
-      // Strip internal _ helper properties before saving
-      const clean = orders.map((o) => {
-        const copy = {};
-        Object.keys(o).forEach((k) => {
-          if (!k.startsWith("_")) copy[k] = o[k];
-        });
-        return copy;
-      });
-      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(clean));
-    } catch (_) {
-      // ignore
-    }
+      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(rows));
+    } catch (_) {}
   }
 
   // =========================================================================
-  // API Layer (Google Apps Script Two-Way Sync + CORS-safe POST)
+  // API Layer
   // =========================================================================
 
   async function apiGetOrders() {
     if (isDemoMode) {
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 200));
       return {
         ok: true,
-        headers: Object.values(COLS),
-        orders: loadDemoOrders(),
+        headers: Object.values(CONFIG.CLEAN_COLUMNS),
+        orders: loadDemoRows(),
       };
     }
 
@@ -340,99 +565,85 @@
     url.searchParams.set("action", "getOrders");
     url.searchParams.set("t", String(Date.now()));
 
-    const res = await fetch(url.toString(), {
-      method: "GET",
-      redirect: "follow",
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} — ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้`);
-    }
+    const res = await fetch(url.toString(), { method: "GET", redirect: "follow" });
+    if (!res.ok) throw new Error(`HTTP ${res.status} — ไม่สามารถเชื่อมต่อได้`);
     const data = await res.json();
-    if (!data.ok) {
-      throw new Error(data.error || "ไม่สามารถดึงข้อมูลจาก Google Sheet ได้");
-    }
+    if (!data.ok) throw new Error(data.error || "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ");
     return data;
   }
 
   async function apiPost(payload) {
     if (isDemoMode) {
-      await new Promise((r) => setTimeout(r, 240));
-      const orders = loadDemoOrders();
+      await new Promise((r) => setTimeout(r, 200));
+      const rows = loadDemoRows();
 
       if (payload.action === "addOrder") {
-        const maxRow = orders.reduce(
-          (max, item) => Math.max(max, Number(item.rowIndex) || 1),
-          1
-        );
-        const newOrder = { ...payload.data, rowIndex: maxRow + 1 };
-        const idKey = resolveColumnKey("orderId");
-        if (!newOrder[idKey]) {
-          const maxNum = orders.reduce((m, item) => {
-            const n = parseInt(item[idKey], 10);
-            return !isNaN(n) && n > m ? n : m;
-          }, 0);
-          newOrder[idKey] = String(maxNum + 1);
-        }
-        orders.push(newOrder);
-        saveDemoOrders(orders);
-        return { ok: true, rowIndex: newOrder.rowIndex, message: "เพิ่มออเดอร์เรียบร้อย" };
+        const nextRow = rows.reduce((m, r) => Math.max(m, r.rowIndex), 1) + 1;
+        const num = rows.length + 1;
+        const pad = String(num).padStart(3, "0");
+        rows.push({
+          rowIndex: nextRow,
+          "รหัสออเดอร์": `ORD-${pad}`,
+          ...payload.data,
+        });
+        saveDemoRows(rows);
+        return { ok: true };
       }
 
       if (payload.action === "updateOrder") {
-        const idx = orders.findIndex(
-          (o) => Number(o.rowIndex) === Number(payload.rowIndex)
-        );
-        if (idx === -1) throw new Error("ไม่พบออเดอร์ที่ต้องการแก้ไข");
-        orders[idx] = { ...orders[idx], ...payload.data, rowIndex: payload.rowIndex };
-        saveDemoOrders(orders);
-        return { ok: true, message: "อัปเดตออเดอร์เรียบร้อย" };
+        const idx = rows.findIndex((r) => Number(r.rowIndex) === Number(payload.rowIndex));
+        if (idx !== -1) {
+          rows[idx] = { ...rows[idx], ...payload.data, rowIndex: payload.rowIndex };
+          saveDemoRows(rows);
+        }
+        return { ok: true };
       }
 
       if (payload.action === "toggleStatus") {
-        const idx = orders.findIndex(
-          (o) => Number(o.rowIndex) === Number(payload.rowIndex)
-        );
-        if (idx === -1) throw new Error("ไม่พบออเดอร์ที่ต้องการเปลี่ยนสถานะ");
-        const statusKey = payload.statusColumn || resolveColumnKey("status");
-        orders[idx][statusKey] = payload.status;
-        saveDemoOrders(orders);
-        return { ok: true, status: payload.status };
+        const idx = rows.findIndex((r) => Number(r.rowIndex) === Number(payload.rowIndex));
+        if (idx !== -1) {
+          rows[idx]["สถานะงาน"] = payload.status;
+          saveDemoRows(rows);
+        }
+        return { ok: true };
       }
 
-      throw new Error("คำสั่งไม่ถูกต้อง");
+      if (payload.action === "updatePayment") {
+        const idx = rows.findIndex((r) => Number(r.rowIndex) === Number(payload.rowIndex));
+        if (idx !== -1) {
+          rows[idx]["ยอดรวม"] = payload.totalAmount;
+          rows[idx]["จ่ายแล้ว"] = payload.paidAmount;
+          rows[idx]["สถานะการจ่ายเงิน"] = payload.paymentStatus;
+          saveDemoRows(rows);
+        }
+        return { ok: true };
+      }
+      return { ok: true };
     }
 
-    // IMPORTANT: Use text/plain;charset=utf-8 to avoid CORS preflight with Google Apps Script
     const res = await fetch(CONFIG.API_URL, {
       method: "POST",
-      headers: {
-        "Content-Type": "text/plain;charset=utf-8",
-      },
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(payload),
       redirect: "follow",
     });
 
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} — ส่งข้อมูลไม่สำเร็จ`);
-    }
-
+    if (!res.ok) throw new Error(`HTTP ${res.status} — ส่งข้อมูลไม่สำเร็จ`);
     const data = await res.json();
-    if (!data.ok) {
-      throw new Error(data.error || "เกิดข้อผิดพลาดในการบันทึกข้อมูล");
-    }
+    if (!data.ok) throw new Error(data.error || "บันทึกข้อมูลไม่สำเร็จ");
     return data;
   }
 
   // =========================================================================
-  // Data Fetching & Filtering
+  // Data Fetching & Smart Month Scoping
   // =========================================================================
 
-  async function fetchOrders(showLoadingSkeleton = true) {
+  async function fetchOrders(showSkeleton = true) {
     state.loading = true;
     el.errorState.classList.add("hidden");
     el.refreshIcon.classList.add("animate-spin");
 
-    if (showLoadingSkeleton) {
+    if (showSkeleton) {
       el.ordersGrid.classList.add("hidden");
       el.emptyState.classList.add("hidden");
       el.skeletonGrid.classList.remove("hidden");
@@ -441,24 +652,28 @@
 
     try {
       const result = await apiGetOrders();
-      if (Array.isArray(result.headers) && result.headers.length > 0) {
-        const headers = [...result.headers];
-        // Ensure status column is always available in UI even if sheet hasn't added it yet
-        const statusColName = COLS.status || "สถานะ";
-        const hasStatus = headers.some(
-          (h) =>
-            h.toLowerCase() === statusColName.toLowerCase() ||
-            h.indexOf("สถานะ") !== -1 ||
-            h.toLowerCase().indexOf("status") !== -1
-        );
-        if (!hasStatus) {
-          headers.push(statusColName);
-        }
-        state.headers = headers;
-      }
+      state.headers = Array.isArray(result.headers) ? result.headers : [];
+      state.orders = normalizeSheetRows(state.headers, result.orders || []);
 
-      const rawOrders = Array.isArray(result.orders) ? result.orders : [];
-      state.orders = enrichContinuationRows(rawOrders);
+      // On very first load, if current month has 0 orders, jump to the month of the first dated order
+      if (!state.didInitialMonthPick && state.orders.length > 0) {
+        state.didInitialMonthPick = true;
+        const ymPrefix = `${state.viewYear}-${String(state.viewMonth + 1).padStart(
+          2,
+          "0"
+        )}`;
+        const hasInCurrentMonth = state.orders.some((o) =>
+          o.dateISO.startsWith(ymPrefix)
+        );
+        if (!hasInCurrentMonth) {
+          const dated = state.orders.find((o) => /^\d{4}-\d{2}-\d{2}$/.test(o.dateISO));
+          if (dated) {
+            const parts = dated.dateISO.split("-");
+            state.viewYear = parseInt(parts[0], 10);
+            state.viewMonth = parseInt(parts[1], 10) - 1;
+          }
+        }
+      }
 
       const nowStr = new Date().toLocaleTimeString("th-TH", {
         hour: "2-digit",
@@ -467,27 +682,25 @@
       el.lastUpdated.textContent = `อัปเดตล่าสุด ${nowStr} น.`;
       el.syncBadgeText.textContent = isDemoMode
         ? "โหมดทดลอง"
+        : state.isCleanSchema
+        ? "Google Sheet (จัดระเบียบแล้ว)"
         : "เชื่อมต่อ Google Sheet แล้ว";
 
       renderAll();
 
       if (state.activeDetailRow !== null) {
-        const updatedOrder = state.orders.find(
+        const updated = state.orders.find(
           (o) => Number(o.rowIndex) === Number(state.activeDetailRow)
         );
-        if (updatedOrder) {
-          renderDetailContent(updatedOrder);
-        } else {
-          closeDetailSheet();
-        }
+        if (updated) renderDetailContent(updated);
+        else closeDetailSheet();
       }
     } catch (err) {
       console.error("fetchOrders error:", err);
       el.skeletonGrid.classList.add("hidden");
       el.ordersGrid.classList.add("hidden");
       el.emptyState.classList.add("hidden");
-      el.errorMessage.textContent =
-        err.message || "โปรดตรวจสอบการเชื่อมต่ออินเทอร์เน็ต";
+      el.errorMessage.textContent = err.message || "โปรดตรวจสอบการเชื่อมต่ออินเทอร์เน็ต";
       el.errorState.classList.remove("hidden");
       showToast("โหลดข้อมูลไม่สำเร็จ", "error");
     } finally {
@@ -498,79 +711,234 @@
     }
   }
 
+  function getOrdersInActiveScope() {
+    if (state.scopeMode === "all") return state.orders;
+    const ymPrefix = `${state.viewYear}-${String(state.viewMonth + 1).padStart(
+      2,
+      "0"
+    )}`;
+    return state.orders.filter((o) => o.dateISO.startsWith(ymPrefix));
+  }
+
   function getFilteredOrders() {
     const q = state.search.trim().toLowerCase();
+    let list = getOrdersInActiveScope();
 
-    return state.orders
-      .filter((order) => {
-        const done = isOrderDone(order);
+    if (state.selectedDate) {
+      list = list.filter((o) => o.dateISO === state.selectedDate);
+    }
+
+    return list
+      .filter((o) => {
+        const done = isWorkDone(o.workStatus);
         if (state.filter === "pending" && done) return false;
         if (state.filter === "done" && !done) return false;
 
+        if (state.payFilter === "unpaid" && o.paymentStatus !== PAY_UNPAID)
+          return false;
+        if (state.payFilter === "partial" && o.paymentStatus !== PAY_PARTIAL)
+          return false;
+        if (state.payFilter === "paid" && o.paymentStatus !== PAY_PAID)
+          return false;
+
         if (!q) return true;
-        if (
-          order._parentCustomer &&
-          order._parentCustomer.toLowerCase().includes(q)
-        ) {
-          return true;
-        }
-        return state.headers.some((header) => {
-          const val = String(order[header] || "").toLowerCase();
-          return val.includes(q);
-        });
+        const haystack = [
+          o.orderId,
+          o.customerName,
+          o.contactChannel,
+          o.dateRaw,
+          formatThaiDateDisplay(o.dateISO),
+          o.deliveryMethod,
+          o.paymentStatus,
+          o.note,
+          ...o.bouquets.map((b) => `${b.size} ${b.detail} ${b.card}`),
+        ]
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(q);
       })
       .sort((a, b) => {
-        // Pending first in 'all' view, then keep sheet order (newest or natural order)
-        const doneA = isOrderDone(a) ? 1 : 0;
-        const doneB = isOrderDone(b) ? 1 : 0;
-        if (state.filter === "all" && doneA !== doneB) {
-          return doneA - doneB;
+        const doneA = isWorkDone(a.workStatus) ? 1 : 0;
+        const doneB = isWorkDone(b.workStatus) ? 1 : 0;
+        if (state.filter === "all" && doneA !== doneB) return doneA - doneB;
+        if (a.dateISO && b.dateISO && a.dateISO !== b.dateISO) {
+          return a.dateISO.localeCompare(b.dateISO);
         }
-        return (Number(a.rowIndex) || 0) - (Number(b.rowIndex) || 0);
+        return a.rowIndex - b.rowIndex;
       });
   }
 
   // =========================================================================
-  // Rendering
+  // Rendering: Monthly Summary, iPhone Calendar, Filters, Cards
   // =========================================================================
 
   function renderAll() {
-    renderSummary();
-    renderFilterTabs();
+    renderMonthlySummary();
+    renderCalendar();
+    renderFilterControls();
     renderOrdersGrid();
   }
 
-  function renderSummary() {
-    const total = state.orders.length;
-    let done = 0;
-    for (const o of state.orders) {
-      if (isOrderDone(o)) done++;
-    }
-    const pending = total - done;
+  function renderMonthlySummary() {
+    const thaiYear = state.viewYear + 543;
+    el.monthLabel.textContent =
+      state.scopeMode === "all"
+        ? "ออเดอร์ทั้งหมด"
+        : `${THAI_MONTHS[state.viewMonth]} ${thaiYear}`;
 
-    el.statTotal.textContent = total.toLocaleString("th-TH");
-    el.statPending.textContent = pending.toLocaleString("th-TH");
-    el.statDone.textContent = done.toLocaleString("th-TH");
+    el.monthScopeHint.textContent =
+      state.scopeMode === "all"
+        ? "รวมทุกเดือนใน Google Sheet"
+        : "สรุปยอดประจำเดือนที่เลือก";
+
+    el.btnToggleScope.textContent =
+      state.scopeMode === "all" ? "ดูรายเดือน" : "ดูทั้งหมด";
+
+    const scoped = getOrdersInActiveScope();
+    let totalOrders = scoped.length;
+    let totalBouquets = 0;
+    let doneCount = 0;
+    let totalMoney = 0;
+    let paidMoney = 0;
+
+    for (const o of scoped) {
+      totalBouquets += o.bouquetCount || 1;
+      if (isWorkDone(o.workStatus)) doneCount++;
+      totalMoney += Number(o.totalAmount) || 0;
+      paidMoney += Math.min(Number(o.paidAmount) || 0, Number(o.totalAmount) || Number(o.paidAmount) || 0);
+    }
+
+    const pendingCount = totalOrders - doneCount;
+    const remaining = Math.max(0, totalMoney - paidMoney);
+    const pct = totalMoney > 0 ? Math.min(100, Math.round((paidMoney / totalMoney) * 100)) : 0;
+
+    el.revPaid.textContent = formatMoney(paidMoney);
+    el.revTotal.textContent = formatMoney(totalMoney);
+    el.revRemaining.textContent = formatMoney(remaining);
+    el.revPercent.textContent = `${pct}%`;
+    el.revProgress.style.width = `${pct}%`;
+    el.revBouquetCount.textContent = `${totalOrders} ออเดอร์ • ${totalBouquets} ช่อ`;
+
+    el.statTotal.textContent = totalOrders.toLocaleString("th-TH");
+    el.statPending.textContent = pendingCount.toLocaleString("th-TH");
+    el.statDone.textContent = doneCount.toLocaleString("th-TH");
   }
 
-  function renderFilterTabs() {
-    document.querySelectorAll(".filter-tab").forEach((btn) => {
-      const isActive = btn.dataset.filter === state.filter;
-      if (isActive) {
-        btn.className =
-          "filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium bg-blush-300 text-white shadow-sm transition";
-        btn.setAttribute("aria-selected", "true");
+  function renderCalendar() {
+    el.iosCalendarCard.classList.toggle("hidden", !state.calendarVisible);
+    if (!state.calendarVisible) return;
+
+    const year = state.viewYear;
+    const month = state.viewMonth;
+    const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0=Sun
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const todayISO = toISODate(new Date());
+
+    // Build day -> { pending, done } map across all orders in this month
+    const ymPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+    const dayStats = {};
+    for (const o of state.orders) {
+      if (!o.dateISO || !o.dateISO.startsWith(ymPrefix)) continue;
+      if (!dayStats[o.dateISO]) dayStats[o.dateISO] = { pending: 0, done: 0 };
+      if (isWorkDone(o.workStatus)) dayStats[o.dateISO].done++;
+      else dayStats[o.dateISO].pending++;
+    }
+
+    let cellsHtml = "";
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cellsHtml += `<div class="cal-day"></div>`;
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(
+        d
+      ).padStart(2, "0")}`;
+      const info = dayStats[iso];
+      const totalForDay = info ? info.pending + info.done : 0;
+      const isSelected = state.selectedDate === iso;
+      const isToday = iso === todayISO;
+
+      let cellClasses =
+        "cal-day flex flex-col items-center justify-center p-1 cursor-pointer select-none ";
+      if (isSelected) {
+        cellClasses += "cal-day-selected font-semibold ";
+      } else if (isToday) {
+        cellClasses += "cal-day-today font-semibold text-blush-500 ";
+      } else if (totalForDay > 0) {
+        cellClasses += "bg-warm/90 hover:bg-blush-50 text-ink font-medium ";
       } else {
-        btn.className =
-          "filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium text-ink-muted hover:bg-blush-50 hover:text-ink transition";
-        btn.setAttribute("aria-selected", "false");
+        cellClasses += "hover:bg-warm text-ink-muted ";
       }
+
+      // iPhone-style dots + count pill
+      let dotsHtml = `<div class="mt-1 flex items-center justify-center gap-0.5 h-3.5">`;
+      if (info) {
+        if (info.pending > 0) {
+          dotsHtml += `<span class="inline-flex items-center justify-center rounded-full px-1.5 text-[9px] font-bold leading-none h-3.5 ${
+            isSelected
+              ? "bg-white/25 text-white"
+              : "bg-peach-100 text-peach-700"
+          }">${info.pending}</span>`;
+        }
+        if (info.done > 0) {
+          dotsHtml += `<span class="inline-flex items-center justify-center rounded-full px-1.5 text-[9px] font-bold leading-none h-3.5 ${
+            isSelected
+              ? "bg-white/25 text-white"
+              : "bg-mint-100 text-mint-700"
+          }">✓${info.done}</span>`;
+        }
+      }
+      dotsHtml += `</div>`;
+
+      cellsHtml += `
+        <button type="button" data-cal-date="${iso}" class="${cellClasses}">
+          <span class="text-xs sm:text-sm leading-none">${d}</span>
+          ${dotsHtml}
+        </button>
+      `;
+    }
+
+    el.calendarGrid.innerHTML = cellsHtml;
+
+    if (state.selectedDate) {
+      const countOnDay = state.orders.filter(
+        (o) => o.dateISO === state.selectedDate
+      ).length;
+      el.selectedDateText.textContent = `📅 วันที่ ${formatThaiDateLong(
+        state.selectedDate
+      )} (${countOnDay} ออเดอร์)`;
+      el.selectedDateBar.classList.remove("hidden");
+    } else {
+      el.selectedDateBar.classList.add("hidden");
+    }
+  }
+
+  function renderFilterControls() {
+    document.querySelectorAll(".filter-tab").forEach((btn) => {
+      const active = btn.dataset.filter === state.filter;
+      btn.className = active
+        ? "filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium bg-blush-400 text-white shadow-sm transition"
+        : "filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium text-ink-muted hover:bg-blush-50 hover:text-ink transition";
     });
+
+    document.querySelectorAll(".pay-filter-chip").forEach((btn) => {
+      const active = btn.dataset.payFilter === state.payFilter;
+      btn.className = active
+        ? "pay-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium bg-ink text-white shadow-sm transition"
+        : "pay-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium bg-white border border-blush-200/70 text-ink-muted hover:bg-blush-50 transition";
+    });
+  }
+
+  function getPayBadgeClass(payStatus) {
+    if (payStatus === PAY_PAID) return "badge-pay-paid";
+    if (payStatus === PAY_PARTIAL) return "badge-pay-partial";
+    return "badge-pay-unpaid";
   }
 
   function renderOrdersGrid() {
     const filtered = getFilteredOrders();
-    el.resultInfo.textContent = `แสดง ${filtered.length} จากทั้งหมด ${state.orders.length} รายการ`;
+    const scopedCount = getOrdersInActiveScope().length;
+    el.resultInfo.textContent = `แสดง ${filtered.length} จาก ${scopedCount} ออเดอร์`;
 
     if (filtered.length === 0) {
       el.ordersGrid.classList.add("hidden");
@@ -581,105 +949,125 @@
     el.emptyState.classList.add("hidden");
     el.ordersGrid.classList.remove("hidden");
 
-    const html = filtered.map((order) => buildOrderCardHtml(order)).join("");
-    el.ordersGrid.innerHTML = html;
+    el.ordersGrid.innerHTML = filtered.map(buildOrderCardHtml).join("");
   }
 
-  function buildOrderCardHtml(order) {
-    const done = isOrderDone(order);
-    const rowIdx = Number(order.rowIndex);
-    const isToggling = state.togglingRow === rowIdx;
-
-    const orderId = getField(order, "orderId");
-    const rawCustomer = getField(order, "customerName");
-    const customerName =
-      rawCustomer ||
-      (order._isContinuation ? `ช่อเพิ่ม (${order._parentCustomer})` : "") ||
-      findFallbackTitle(order) ||
-      "ไม่ระบุชื่อลูกค้า";
-
-    const contactChannel = getField(order, "contactChannel") || order._parentChannel;
-    const bouquetSize = getField(order, "bouquetSize");
-    const flowerDetails = getField(order, "flowerDetails");
-    const cardMessage = getField(order, "cardMessage");
-    const deliveryDate = formatDisplayDate(getField(order, "deliveryDate"));
-    const deliveryMethod = getField(order, "deliveryMethod");
-    const paymentStatus = getField(order, "paymentStatus");
-    const rawStatus =
-      getField(order, "status") || (done ? STATUS_DONE : STATUS_PENDING);
-
+  function buildOrderCardHtml(o) {
+    const done = isWorkDone(o.workStatus);
+    const isToggling = state.togglingRow === o.rowIndex;
     const statusBadgeClass = done ? "badge-done" : "badge-pending";
     const statusDotClass = done ? "bg-mint-700" : "bg-peach-700";
+    const payBadgeClass = getPayBadgeClass(o.paymentStatus);
+    const remaining = Math.max(0, (o.totalAmount || 0) - (o.paidAmount || 0));
 
-    const displayId = orderId
-      ? `#${orderId}`
-      : order._parentOrderId
-      ? `#${order._parentOrderId}+`
-      : `แถว ${rowIdx}`;
+    const displayDate = formatThaiDateDisplay(o.dateISO, o.dateRaw);
+
+    const bouquetsHtml = o.bouquets
+      .slice(0, 3)
+      .map(
+        (b, idx) => `
+        <div class="rounded-xl bg-warm/90 px-3 py-2 text-xs sm:text-sm text-ink/90 leading-relaxed">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${
+              o.bouquets.length > 1
+                ? `<span class="text-[11px] font-semibold text-blush-500">ช่อ ${
+                    idx + 1
+                  }</span>`
+                : ""
+            }
+            ${
+              b.size
+                ? `<span class="rounded-lg bg-blush-100 px-2 py-0.5 text-[11px] font-semibold text-blush-500">${escapeHtml(
+                    b.size
+                  )}</span>`
+                : ""
+            }
+          </div>
+          <p class="mt-0.5 line-clamp-2">${escapeHtml(b.detail || "-")}</p>
+          ${
+            b.card
+              ? `<p class="mt-0.5 text-[11px] text-ink-muted">💌 การ์ด: ${escapeHtml(
+                  b.card
+                )}</p>`
+              : ""
+          }
+        </div>
+      `
+      )
+      .join("");
+
+    const extraBouquetsNote =
+      o.bouquets.length > 3
+        ? `<p class="text-xs text-blush-500 font-medium">+ อีก ${
+            o.bouquets.length - 3
+          } ช่อ (กดดูรายละเอียด)</p>`
+        : "";
 
     const toggleBtnClass = done
       ? "bg-warm text-ink-muted hover:bg-peach-100/70 hover:text-peach-700 border border-blush-200/50"
       : "bg-mint-100 text-mint-700 hover:bg-emerald-200/70 border border-emerald-200/70";
 
-    const toggleLabel = done ? "เปลี่ยนเป็นยังไม่ทำ" : "ทำเสร็จแล้ว";
-
     return `
       <article
         class="order-card flex flex-col justify-between rounded-2xl p-4 sm:p-5 cursor-pointer"
-        data-open-detail="${rowIdx}"
+        data-open-detail="${o.rowIndex}"
       >
         <div>
-          <!-- Top Row: Status & Channel / Order No. -->
-          <div class="flex items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${statusBadgeClass}">
-              <span class="h-1.5 w-1.5 rounded-full ${statusDotClass}"></span>
-              ${escapeHtml(rawStatus)}
-            </span>
-            <div class="flex items-center gap-1.5 text-xs">
+          <!-- Top Badges: Work Status + Payment Status + Channel -->
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${statusBadgeClass}">
+                <span class="h-1.5 w-1.5 rounded-full ${statusDotClass}"></span>
+                ${escapeHtml(o.workStatus)}
+              </span>
+              <button
+                type="button"
+                data-open-payment="${o.rowIndex}"
+                title="กดเพื่ออัปเดตการจ่ายเงิน"
+                class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${payBadgeClass} hover:opacity-85 transition"
+              >
+                💳 ${escapeHtml(o.paymentStatus)}
+              </button>
+            </div>
+            <div class="flex items-center gap-1.5 text-[11px]">
               ${
-                contactChannel
-                  ? `<span class="rounded-full bg-lavender-100/80 px-2.5 py-0.5 font-medium text-lavender-700">${escapeHtml(
-                      contactChannel
+                o.contactChannel
+                  ? `<span class="rounded-full bg-lavender-100/80 px-2 py-0.5 font-medium text-lavender-700">${escapeHtml(
+                      o.contactChannel
                     )}</span>`
                   : ""
               }
               <span class="font-medium text-ink-muted">${escapeHtml(
-                displayId
+                o.orderId
               )}</span>
             </div>
           </div>
 
-          <!-- Customer Name & Bouquet Size Badge -->
-          <div class="mt-3 flex items-start justify-between gap-2">
+          <!-- Customer Name & Bouquet Count -->
+          <div class="mt-2.5 flex items-baseline justify-between gap-2">
             <h3 class="text-base font-semibold text-ink leading-snug">
-              ${escapeHtml(customerName)}
+              ${escapeHtml(o.customerName)}
             </h3>
-            ${
-              bouquetSize
-                ? `<span class="shrink-0 rounded-xl bg-blush-100 px-2.5 py-1 text-xs font-semibold text-blush-500">${escapeHtml(
-                    bouquetSize
-                  )}</span>`
-                : ""
-            }
+            <span class="shrink-0 rounded-lg bg-blush-50 px-2 py-0.5 text-[11px] font-semibold text-blush-500">
+              💐 ${o.bouquetCount} ช่อ
+            </span>
           </div>
 
-          <!-- Delivery Date & Method -->
+          <!-- Date & Delivery -->
           ${
-            deliveryDate || deliveryMethod
+            displayDate || o.deliveryMethod
               ? `
-              <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+              <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
                 ${
-                  deliveryDate
-                    ? `<span class="inline-flex items-center gap-1 font-medium text-ink">📅 ${escapeHtml(
-                        deliveryDate
+                  displayDate
+                    ? `<span class="font-medium text-ink">📅 ${escapeHtml(
+                        displayDate
                       )}</span>`
                     : ""
                 }
                 ${
-                  deliveryMethod
-                    ? `<span class="inline-flex items-center gap-1">📍 ${escapeHtml(
-                        deliveryMethod
-                      )}</span>`
+                  o.deliveryMethod
+                    ? `<span>📍 ${escapeHtml(o.deliveryMethod)}</span>`
                     : ""
                 }
               </div>
@@ -687,306 +1075,492 @@
               : ""
           }
 
-          <!-- Flower Details Box -->
-          ${
-            flowerDetails
-              ? `
-              <div class="mt-3 rounded-xl bg-warm/90 px-3.5 py-2.5 text-sm text-ink/90 leading-relaxed line-clamp-3">
-                💐 ${escapeHtml(flowerDetails)}
-              </div>
-            `
-              : ""
-          }
+          <!-- Bouquets List -->
+          <div class="mt-3 space-y-1.5">
+            ${bouquetsHtml}
+            ${extraBouquetsNote}
+          </div>
 
-          <!-- Card & Payment Info -->
-          <div class="mt-2.5 space-y-1 text-xs">
+          <!-- Payment Numbers Summary -->
+          <div class="mt-3 flex items-center justify-between rounded-xl bg-blush-50/50 px-3 py-2 text-xs">
+            <span class="text-ink-muted">
+              ยอด <strong class="text-ink">${formatMoney(o.totalAmount)}</strong>
+              • จ่ายแล้ว <strong class="text-mint-700">${formatMoney(
+                o.paidAmount
+              )}</strong>
+            </span>
             ${
-              cardMessage
-                ? `<p class="text-ink-muted line-clamp-1">💌 การ์ด: <span class="text-ink">${escapeHtml(
-                    cardMessage
-                  )}</span></p>`
-                : ""
-            }
-            ${
-              paymentStatus
-                ? `<p class="font-medium text-blush-500 line-clamp-1">💳 ${escapeHtml(
-                    paymentStatus
-                  )}</p>`
+              remaining > 0
+                ? `<span class="font-semibold text-rose-600">ค้าง ${formatMoney(
+                    remaining
+                  )}</span>`
+                : o.totalAmount > 0
+                ? `<span class="font-semibold text-mint-700">ครบแล้ว ✓</span>`
                 : ""
             }
           </div>
         </div>
 
-        <!-- Card Footer Actions -->
-        <div class="mt-4 flex items-center gap-2 pt-3 border-t border-blush-100/80">
+        <!-- Card Actions -->
+        <div class="mt-3.5 flex items-center gap-2 pt-3 border-t border-blush-100/80">
           <button
             type="button"
-            data-toggle-status="${rowIdx}"
+            data-toggle-status="${o.rowIndex}"
             ${isToggling ? "disabled" : ""}
-            class="touch-target flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium transition active:scale-[0.98] disabled:opacity-60 ${toggleBtnClass}"
+            class="touch-target flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium transition active:scale-[0.98] disabled:opacity-60 ${toggleBtnClass}"
           >
             ${
               isToggling
                 ? `<svg class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg><span>กำลังอัปเดต...</span>`
-                : `<span>${done ? "↺" : "✓"}</span><span>${toggleLabel}</span>`
+                : `<span>${done ? "↺ ยังไม่ทำ" : "✓ ทำเสร็จแล้ว"}</span>`
             }
           </button>
 
           <button
             type="button"
-            data-open-detail="${rowIdx}"
-            class="touch-target inline-flex items-center justify-center rounded-xl border border-blush-200/70 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-medium text-ink-muted hover:bg-blush-50 hover:text-blush-500 transition"
+            data-open-payment="${o.rowIndex}"
+            class="touch-target inline-flex items-center justify-center rounded-xl bg-lavender-100/80 px-3 py-2 text-xs sm:text-sm font-medium text-lavender-700 hover:bg-lavender-100 transition"
           >
-            รายละเอียด
+            💳 จ่ายเงิน
           </button>
         </div>
       </article>
     `;
   }
 
-  function findFallbackTitle(order) {
-    const statusKey = resolveColumnKey("status");
-    for (const h of state.headers) {
-      if (h !== statusKey && order[h]) {
-        return String(order[h]);
-      }
-    }
-    return "";
-  }
-
   // =========================================================================
-  // Detail Bottom Sheet / Modal
+  // Detail Sheet
   // =========================================================================
 
   function openDetailSheet(rowIndex) {
-    const order = state.orders.find(
-      (o) => Number(o.rowIndex) === Number(rowIndex)
-    );
+    const order = state.orders.find((o) => o.rowIndex === Number(rowIndex));
     if (!order) return;
-
-    state.activeDetailRow = Number(rowIndex);
+    state.activeDetailRow = order.rowIndex;
     renderDetailContent(order);
-
     el.detailSheet.classList.add("open");
     document.body.style.overflow = "hidden";
   }
 
-  function renderDetailContent(order) {
-    const done = isOrderDone(order);
-    const rawStatus =
-      getField(order, "status") || (done ? STATUS_DONE : STATUS_PENDING);
-    const orderId = getField(order, "orderId");
-    const displayId = orderId ? `ลำดับที่ ${orderId}` : `แถวที่ ${order.rowIndex}`;
-    const customerName =
-      getField(order, "customerName") ||
-      (order._isContinuation ? `ช่อเพิ่ม (${order._parentCustomer})` : "") ||
-      findFallbackTitle(order) ||
-      "รายละเอียดออเดอร์";
+  function renderDetailContent(o) {
+    const done = isWorkDone(o.workStatus);
+    const remaining = Math.max(0, (o.totalAmount || 0) - (o.paidAmount || 0));
 
-    el.detailStatusBadge.className = `inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
+    el.detailStatusBadge.className = `inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${
       done ? "badge-done" : "badge-pending"
     }`;
-    el.detailStatusBadge.innerHTML = `<span class="h-1.5 w-1.5 rounded-full ${
-      done ? "bg-mint-700" : "bg-peach-700"
-    }"></span>${escapeHtml(rawStatus)}`;
+    el.detailStatusBadge.textContent = o.workStatus;
 
-    el.detailOrderId.textContent = displayId;
-    el.detailTitle.textContent = customerName;
+    el.detailPayBadge.className = `inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${getPayBadgeClass(
+      o.paymentStatus
+    )}`;
+    el.detailPayBadge.textContent = `💳 ${o.paymentStatus}`;
 
-    const paymentKey = resolveColumnKey("paymentStatus");
+    el.detailOrderId.textContent = o.orderId;
+    el.detailTitle.textContent = `${o.customerName} (${o.bouquetCount} ช่อ)`;
 
-    const rowsHtml = state.headers
-      .map((header) => {
-        let val = order[header];
-        val = val === null || val === undefined ? "" : String(val).trim();
-        let displayHtml = `<span class="text-ink-muted/60">-</span>`;
-
-        if (val !== "") {
-          if (header === paymentKey) {
-            displayHtml = `<span class="font-semibold text-blush-500">${escapeHtml(
-              val
-            )}</span>`;
-          } else {
-            displayHtml = escapeHtml(val).replace(/\n/g, "<br>");
-          }
-        }
-
-        return `
-          <div class="rounded-2xl bg-warm/80 px-4 py-3 border border-blush-100/70">
-            <div class="text-xs font-medium text-ink-muted">${escapeHtml(
-              header
-            )}</div>
-            <div class="mt-1 text-sm text-ink leading-relaxed break-words">${displayHtml}</div>
+    const bouquetsDetailHtml = o.bouquets
+      .map(
+        (b, idx) => `
+        <div class="rounded-2xl bg-blush-50/70 p-3.5 border border-blush-200/50">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-blush-500">💐 ช่อที่ ${
+              idx + 1
+            }</span>
+            ${
+              b.size
+                ? `<span class="rounded-lg bg-white px-2.5 py-0.5 text-xs font-semibold text-ink">${escapeHtml(
+                    b.size
+                  )}</span>`
+                : ""
+            }
           </div>
-        `;
-      })
+          <p class="mt-1.5 text-sm text-ink leading-relaxed">${escapeHtml(
+            b.detail || "-"
+          )}</p>
+          ${
+            b.card
+              ? `<p class="mt-1 text-xs text-ink-muted">💌 การ์ด: <span class="text-ink">${escapeHtml(
+                  b.card
+                )}</span></p>`
+              : ""
+          }
+        </div>
+      `
+      )
       .join("");
 
-    el.detailBody.innerHTML = rowsHtml;
+    el.detailBody.innerHTML = `
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="rounded-2xl bg-warm/80 px-3.5 py-2.5">
+          <div class="text-[11px] text-ink-muted">วันที่รับ</div>
+          <div class="mt-0.5 text-sm font-medium text-ink">${escapeHtml(
+            o.dateISO ? formatThaiDateLong(o.dateISO) : o.dateRaw || "-"
+          )}</div>
+        </div>
+        <div class="rounded-2xl bg-warm/80 px-3.5 py-2.5">
+          <div class="text-[11px] text-ink-muted">ช่องทางติดต่อ</div>
+          <div class="mt-0.5 text-sm font-medium text-ink">${escapeHtml(
+            o.contactChannel || "-"
+          )}</div>
+        </div>
+      </div>
 
-    const isToggling = state.togglingRow === Number(order.rowIndex);
+      <div class="rounded-2xl bg-warm/80 px-3.5 py-2.5">
+        <div class="text-[11px] text-ink-muted">เวลา / วิธีจัดส่ง</div>
+        <div class="mt-0.5 text-sm text-ink">${escapeHtml(
+          o.deliveryMethod || "-"
+        )}</div>
+      </div>
+
+      <div class="space-y-2">
+        <div class="text-xs font-semibold text-ink">รายการช่อดอกไม้ (${
+          o.bouquets.length
+        } ช่อ)</div>
+        ${bouquetsDetailHtml}
+      </div>
+
+      <div class="rounded-2xl bg-warm/90 p-3.5 border border-blush-100 space-y-1.5 text-sm">
+        <div class="flex justify-between">
+          <span class="text-ink-muted">ยอดรวมทั้งหมด</span>
+          <strong class="text-ink">${formatMoney(o.totalAmount)}</strong>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-ink-muted">จ่ายแล้ว</span>
+          <strong class="text-mint-700">${formatMoney(o.paidAmount)}</strong>
+        </div>
+        <div class="flex justify-between border-t border-blush-200/50 pt-1.5">
+          <span class="text-ink-muted">คงเหลือค้างชำระ</span>
+          <strong class="${
+            remaining > 0 ? "text-rose-600" : "text-mint-700"
+          }">${formatMoney(remaining)}</strong>
+        </div>
+      </div>
+
+      ${
+        o.note
+          ? `<div class="rounded-2xl bg-warm/80 px-3.5 py-2.5"><div class="text-[11px] text-ink-muted">หมายเหตุ</div><div class="mt-0.5 text-sm text-ink">${escapeHtml(
+              o.note
+            )}</div></div>`
+          : ""
+      }
+    `;
+
+    const isToggling = state.togglingRow === o.rowIndex;
     el.btnDetailToggle.disabled = isToggling;
-    el.btnDetailToggle.className = `touch-target flex-1 inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-medium transition active:scale-[0.98] disabled:opacity-60 ${
+    el.btnDetailToggle.className = `touch-target flex-1 inline-flex items-center justify-center gap-1.5 rounded-2xl px-3 py-3 text-sm font-medium transition active:scale-[0.98] disabled:opacity-60 ${
       done
         ? "bg-peach-100 text-peach-700 hover:bg-amber-200/70"
         : "bg-mint-100 text-mint-700 hover:bg-emerald-200/70"
     }`;
-    el.btnDetailToggle.innerHTML = isToggling
-      ? `<svg class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg><span>กำลังอัปเดต...</span>`
-      : `<span>${done ? "↺ เปลี่ยนเป็นยังไม่ทำ" : "✓ ทำเสร็จแล้ว"}</span>`;
+    el.btnDetailToggle.textContent = isToggling
+      ? "กำลังอัปเดต..."
+      : done
+      ? "↺ ยังไม่ทำ"
+      : "✓ ทำเสร็จแล้ว";
   }
 
   function closeDetailSheet() {
     el.detailSheet.classList.remove("open");
     state.activeDetailRow = null;
-    if (!el.formSheet.classList.contains("open")) {
+    if (
+      !el.formSheet.classList.contains("open") &&
+      !el.paymentSheet.classList.contains("open")
+    ) {
       document.body.style.overflow = "";
     }
   }
 
   // =========================================================================
-  // Create / Edit Form Sheet / Modal
+  // Quick Payment Update Sheet
+  // =========================================================================
+
+  function openPaymentSheet(rowIndex) {
+    const order = state.orders.find((o) => o.rowIndex === Number(rowIndex));
+    if (!order) return;
+
+    state.activePaymentOrder = order;
+    state.paymentSelectedStatus = order.paymentStatus || PAY_UNPAID;
+
+    el.paymentSheetCustomer.textContent = `${order.customerName} (${order.orderId})`;
+    el.payTotalInput.value = order.totalAmount || "";
+    el.payPaidInput.value = order.paidAmount || 0;
+
+    updatePaymentSheetUI();
+    el.paymentSheet.classList.add("open");
+    document.body.style.overflow = "hidden";
+  }
+
+  function updatePaymentSheetUI() {
+    const total = Number(el.payTotalInput.value) || 0;
+    const paid = Number(el.payPaidInput.value) || 0;
+    const remaining = Math.max(0, total - paid);
+    el.payRemainingPreview.textContent = formatMoney(remaining);
+    el.payRemainingPreview.className =
+      remaining > 0 ? "font-bold text-rose-600" : "font-bold text-mint-700";
+
+    document.querySelectorAll(".quick-pay-btn").forEach((btn) => {
+      const val = btn.dataset.quickPay;
+      const active = val === state.paymentSelectedStatus;
+      if (active) {
+        const activeStyle =
+          val === PAY_PAID
+            ? "bg-mint-100 border-emerald-400 text-mint-700 font-semibold"
+            : val === PAY_PARTIAL
+            ? "bg-amber-100 border-amber-400 text-amber-800 font-semibold"
+            : "bg-rose-100 border-rose-400 text-rose-800 font-semibold";
+        btn.className = `quick-pay-btn touch-target rounded-2xl border-2 px-2 py-2.5 text-xs transition ${activeStyle}`;
+      } else {
+        btn.className =
+          "quick-pay-btn touch-target rounded-2xl border border-blush-200 bg-white px-2 py-2.5 text-xs text-ink-muted hover:bg-warm transition";
+      }
+    });
+  }
+
+  function closePaymentSheet() {
+    if (state.saving) return;
+    el.paymentSheet.classList.remove("open");
+    state.activePaymentOrder = null;
+    if (
+      !el.detailSheet.classList.contains("open") &&
+      !el.formSheet.classList.contains("open")
+    ) {
+      document.body.style.overflow = "";
+    }
+  }
+
+  async function handlePaymentSubmit(e) {
+    e.preventDefault();
+    if (state.saving || !state.activePaymentOrder) return;
+
+    const total = Number(el.payTotalInput.value) || 0;
+    const paid = Number(el.payPaidInput.value) || 0;
+    const payStatus = computePayStatus(total, paid, state.paymentSelectedStatus);
+
+    state.saving = true;
+    el.btnSavePayment.disabled = true;
+    el.paySpinner.classList.remove("hidden");
+    el.paySaveText.textContent = "กำลังบันทึก...";
+
+    try {
+      await apiPost({
+        action: "updatePayment",
+        rowIndex: state.activePaymentOrder.rowIndex,
+        totalAmount: total,
+        paidAmount: paid,
+        paymentStatus: payStatus,
+      });
+
+      showToast(`อัปเดตสถานะเป็น "${payStatus}" แล้ว`, "success");
+      state.saving = false;
+      closePaymentSheet();
+      await fetchOrders(false);
+    } catch (err) {
+      console.error("updatePayment error:", err);
+      showToast(err.message || "บันทึกการชำระเงินไม่สำเร็จ", "error");
+    } finally {
+      state.saving = false;
+      el.btnSavePayment.disabled = false;
+      el.paySpinner.classList.add("hidden");
+      el.paySaveText.textContent = "บันทึกการชำระเงิน";
+    }
+  }
+
+  // =========================================================================
+  // Create / Edit Order Form (Multi-Bouquet + Friendly Date Picker)
   // =========================================================================
 
   function openFormSheet(orderToEdit = null) {
     state.editingOrder = orderToEdit;
     const isEdit = Boolean(orderToEdit);
 
-    el.formTitle.textContent = isEdit ? "แก้ไขออเดอร์" : "เพิ่มออเดอร์ใหม่";
+    el.formTitle.textContent = isEdit
+      ? `แก้ไขออเดอร์ ${orderToEdit.orderId}`
+      : "เพิ่มออเดอร์ใหม่";
     el.saveBtnText.textContent = isEdit ? "บันทึกการแก้ไข" : "บันทึกออเดอร์";
 
-    buildDynamicFormFields(orderToEdit);
+    if (isEdit) {
+      el.fCustomer.value = orderToEdit.customerName || "";
+      el.fChannel.value = orderToEdit.contactChannel || "";
+      el.fDate.value = orderToEdit.dateISO || "";
+      el.fDelivery.value = orderToEdit.deliveryMethod || "";
+      el.fTotal.value = orderToEdit.totalAmount || "";
+      el.fPaid.value = orderToEdit.paidAmount || 0;
+      el.fStatus.value = isWorkDone(orderToEdit.workStatus)
+        ? STATUS_DONE
+        : STATUS_PENDING;
+      el.fNote.value = orderToEdit.note || "";
+      state.formPayStatus = orderToEdit.paymentStatus || PAY_UNPAID;
+      state.formBouquets = orderToEdit.bouquets.map((b) => ({ ...b }));
+    } else {
+      el.fCustomer.value = "";
+      el.fChannel.value = "line @";
+      el.fDate.value = state.selectedDate || getOffsetISO(0);
+      el.fDelivery.value = "";
+      el.fTotal.value = "";
+      el.fPaid.value = 0;
+      el.fStatus.value = STATUS_PENDING;
+      el.fNote.value = "";
+      state.formPayStatus = PAY_UNPAID;
+      state.formBouquets = [{ size: "", detail: "", card: "" }];
+    }
 
+    renderFormBouquets();
+    updateFormPaymentUI();
     el.formSheet.classList.add("open");
     document.body.style.overflow = "hidden";
+  }
+
+  function renderFormBouquets() {
+    el.bouquetsContainer.innerHTML = state.formBouquets
+      .map(
+        (b, idx) => `
+        <div class="rounded-2xl bg-warm/80 p-3.5 border border-blush-200/60 space-y-2.5" data-bouquet-idx="${idx}">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-blush-500">💐 ช่อที่ ${
+              idx + 1
+            }</span>
+            ${
+              state.formBouquets.length > 1
+                ? `<button type="button" data-remove-bouquet="${idx}" class="rounded-lg bg-white px-2 py-1 text-[11px] text-rose-500 border border-rose-200 hover:bg-rose-50">ลบช่อนี้</button>`
+                : ""
+            }
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              data-b-field="size"
+              data-b-idx="${idx}"
+              value="${escapeHtml(b.size)}"
+              placeholder="ขนาด / งบ (เช่น S, M, ML PLUS, งบ 500)"
+              class="touch-target w-full rounded-xl border border-blush-200/80 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+            />
+            <input
+              type="text"
+              data-b-field="card"
+              data-b-idx="${idx}"
+              value="${escapeHtml(b.card)}"
+              placeholder="การ์ด (เช่น ฝากข้อความ, Congrat)"
+              class="touch-target w-full rounded-xl border border-blush-200/80 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+            />
+          </div>
+          <textarea
+            rows="2"
+            data-b-field="detail"
+            data-b-idx="${idx}"
+            placeholder="รายละเอียดดอกไม้ โทนสี กระดาษห่อ โฟม ติดเพชร..."
+            class="w-full rounded-xl border border-blush-200/80 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none resize-y"
+          >${escapeHtml(b.detail)}</textarea>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  function updateFormPaymentUI() {
+    const total = Number(el.fTotal.value) || 0;
+    const paid = Number(el.fPaid.value) || 0;
+    const remaining = Math.max(0, total - paid);
+    el.fRemaining.textContent = formatMoney(remaining);
+    el.fRemaining.className =
+      remaining > 0 ? "text-rose-600" : "text-mint-700";
+
+    document.querySelectorAll(".form-pay-btn").forEach((btn) => {
+      const val = btn.dataset.formPay;
+      const active = val === state.formPayStatus;
+      if (active) {
+        const style =
+          val === PAY_PAID
+            ? "bg-mint-100 border-emerald-400 text-mint-700 font-semibold"
+            : val === PAY_PARTIAL
+            ? "bg-amber-100 border-amber-400 text-amber-800 font-semibold"
+            : "bg-rose-100 border-rose-400 text-rose-800 font-semibold";
+        btn.className = `form-pay-btn touch-target rounded-xl border-2 px-2 py-2 text-xs transition ${style}`;
+      } else {
+        btn.className =
+          "form-pay-btn touch-target rounded-xl border border-blush-200 bg-white px-2 py-2 text-xs text-ink-muted hover:bg-warm transition";
+      }
+    });
   }
 
   function closeFormSheet() {
     if (state.saving) return;
     el.formSheet.classList.remove("open");
     state.editingOrder = null;
-    if (!el.detailSheet.classList.contains("open")) {
+    if (
+      !el.detailSheet.classList.contains("open") &&
+      !el.paymentSheet.classList.contains("open")
+    ) {
       document.body.style.overflow = "";
     }
   }
 
-  function buildDynamicFormFields(order) {
-    const isEdit = Boolean(order);
-    const keyMap = {
-      orderId: resolveColumnKey("orderId"),
-      customerName: resolveColumnKey("customerName"),
-      contactChannel: resolveColumnKey("contactChannel"),
-      bouquetSize: resolveColumnKey("bouquetSize"),
-      flowerDetails: resolveColumnKey("flowerDetails"),
-      cardMessage: resolveColumnKey("cardMessage"),
-      deliveryDate: resolveColumnKey("deliveryDate"),
-      deliveryMethod: resolveColumnKey("deliveryMethod"),
-      paymentStatus: resolveColumnKey("paymentStatus"),
-      status: resolveColumnKey("status"),
-    };
-
-    const inputBaseClass =
-      "w-full rounded-2xl border border-blush-200/80 bg-warm/70 px-4 py-3 text-sm text-ink placeholder:text-ink-muted/60 focus:border-blush-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blush-200/70 transition";
-
-    const placeholders = {
-      [keyMap.orderId]: "เว้นว่างไว้เพื่อรันลำดับอัตโนมัติ (เช่น 11)",
-      [keyMap.customerName]: "เช่น K.แพรวา",
-      [keyMap.contactChannel]: "เช่น line @, FB, IG",
-      [keyMap.bouquetSize]: "เช่น S, M, L, ML PLUS, งบ 500",
-      [keyMap.flowerDetails]: "ระบุโทนสี ชนิดดอกไม้ โฟม การติดเพชร/ลูกปัด...",
-      [keyMap.cardMessage]: "เช่น ฝากข้อความ, Congrat, การ์ดเปล่า",
-      [keyMap.deliveryDate]: "เช่น 10 ธค.69",
-      [keyMap.deliveryMethod]: "เช่น จัดส่งหลัง 16.00, รับเองหน้าร้าน, จัดส่ง ปณ.",
-      [keyMap.paymentStatus]: "เช่น ยอด 550 จ่ายแล้ว 250",
-    };
-
-    const fieldsHtml = state.headers
-      .map((header, idx) => {
-        const fieldId = `field-${idx}`;
-        const rawVal = isEdit ? order[header] ?? "" : "";
-        let controlHtml = "";
-
-        if (header === keyMap.status) {
-          const currentVal = String(rawVal || STATUS_PENDING).trim();
-          const options = [STATUS_PENDING, STATUS_DONE];
-          if (currentVal && !options.includes(currentVal)) {
-            options.push(currentVal);
-          }
-          controlHtml = `
-            <select id="${fieldId}" name="${escapeHtml(
-              header
-            )}" class="${inputBaseClass} touch-target">
-              ${options
-                .map(
-                  (opt) =>
-                    `<option value="${escapeHtml(opt)}" ${
-                      opt === currentVal ? "selected" : ""
-                    }>${escapeHtml(opt)}</option>`
-                )
-                .join("")}
-            </select>
-          `;
-        } else if (header === keyMap.flowerDetails) {
-          controlHtml = `
-            <textarea
-              id="${fieldId}"
-              name="${escapeHtml(header)}"
-              rows="3"
-              placeholder="${escapeHtml(
-                placeholders[header] || "กรอก" + header
-              )}"
-              class="${inputBaseClass} resize-y"
-            >${escapeHtml(rawVal)}</textarea>
-          `;
-        } else {
-          controlHtml = `
-            <input
-              id="${fieldId}"
-              name="${escapeHtml(header)}"
-              type="text"
-              placeholder="${escapeHtml(
-                placeholders[header] || "กรอก" + header
-              )}"
-              value="${escapeHtml(rawVal)}"
-              class="${inputBaseClass} touch-target"
-            />
-          `;
-        }
-
-        return `
-          <div>
-            <label for="${fieldId}" class="mb-1.5 block text-xs font-medium text-ink">
-              ${escapeHtml(header)}
-            </label>
-            ${controlHtml}
-          </div>
-        `;
-      })
-      .join("");
-
-    el.formFields.innerHTML = fieldsHtml;
-  }
-
-  async function handleFormSubmit(e) {
+  async function handleOrderFormSubmit(e) {
     e.preventDefault();
     if (state.saving) return;
 
-    const formData = new FormData(el.orderForm);
-    const data = {};
-    let hasAnyValue = false;
-    const statusKey = resolveColumnKey("status");
-
-    for (const header of state.headers) {
-      const val = String(formData.get(header) || "").trim();
-      data[header] = val;
-      if (header !== statusKey && val !== "") {
-        hasAnyValue = true;
-      }
+    const customerName = el.fCustomer.value.trim();
+    if (!customerName) {
+      showToast("กรุณากรอกชื่อลูกค้า", "error");
+      el.fCustomer.focus();
+      return;
     }
 
-    if (!hasAnyValue) {
-      showToast("กรุณากรอกข้อมูลอย่างน้อย 1 ช่อง", "error");
-      return;
+    const validBouquets = state.formBouquets.filter(
+      (b) => b.size.trim() || b.detail.trim() || b.card.trim()
+    );
+    const bouquetsToSave =
+      validBouquets.length > 0
+        ? validBouquets
+        : [{ size: "", detail: "-", card: "" }];
+
+    const total = Number(el.fTotal.value) || 0;
+    const paid = Number(el.fPaid.value) || 0;
+    const payStatus = computePayStatus(total, paid, state.formPayStatus);
+    const dateISO = el.fDate.value.trim();
+
+    let payloadData = {};
+    if (state.isCleanSchema) {
+      payloadData = {
+        "วันที่รับ": dateISO,
+        "เวลา/วิธีจัดส่ง": el.fDelivery.value.trim(),
+        "ชื่อลูกค้า": customerName,
+        "ช่องทางติดต่อ": el.fChannel.value.trim(),
+        "จำนวนช่อ": bouquetsToSave.length,
+        "รายการช่อ": serializeBouquets(bouquetsToSave),
+        "ยอดรวม": total,
+        "จ่ายแล้ว": paid,
+        "สถานะการจ่ายเงิน": payStatus,
+        "สถานะงาน": el.fStatus.value,
+        "หมายเหตุ": el.fNote.value.trim(),
+      };
+    } else {
+      // Compatible with legacy 9-column sheet too!
+      const first = bouquetsToSave[0];
+      const combinedDetails =
+        bouquetsToSave.length === 1
+          ? first.detail
+          : serializeBouquets(bouquetsToSave);
+      const payText =
+        payStatus === PAY_PAID
+          ? `ยอด ${total} จ่ายครบแล้ว ${paid}`
+          : payStatus === PAY_PARTIAL
+          ? `ยอด ${total} จ่ายแล้ว ${paid}`
+          : `ยอด ${total} ยังไม่จ่าย`;
+
+      payloadData = {
+        "ชื่อลูกค้า": customerName,
+        "ช่องทางติดต่อ": el.fChannel.value.trim(),
+        "ช่อsize":
+          bouquetsToSave.length === 1
+            ? first.size
+            : `${bouquetsToSave.length} ช่อ`,
+        "ออเดอร์ (ลักษณะคำสั่งซื้อ)": combinedDetails,
+        "การ์ด": first.card || "",
+        "วันที่รับ": dateISO ? formatThaiDateDisplay(dateISO) : "",
+        "จัดส่ง/รับเอง เวลา": el.fDelivery.value.trim(),
+        "ชำระเงิน": payText,
+        "สถานะ": el.fStatus.value,
+      };
     }
 
     state.saving = true;
@@ -995,19 +1569,15 @@
     el.saveBtnText.textContent = "กำลังบันทึก...";
 
     try {
-      const isEdit = Boolean(state.editingOrder);
-      if (isEdit) {
+      if (state.editingOrder) {
         await apiPost({
           action: "updateOrder",
           rowIndex: state.editingOrder.rowIndex,
-          data,
+          data: payloadData,
         });
         showToast("แก้ไขข้อมูลออเดอร์เรียบร้อยแล้ว", "success");
       } else {
-        await apiPost({
-          action: "addOrder",
-          data,
-        });
+        await apiPost({ action: "addOrder", data: payloadData });
         showToast("เพิ่มออเดอร์ใหม่เรียบร้อยแล้ว", "success");
       }
 
@@ -1028,35 +1598,30 @@
   }
 
   // =========================================================================
-  // Quick Status Toggle
+  // Quick Work Status Toggle
   // =========================================================================
 
   async function handleToggleStatus(rowIndex) {
     if (state.togglingRow !== null) return;
-    const order = state.orders.find(
-      (o) => Number(o.rowIndex) === Number(rowIndex)
-    );
+    const order = state.orders.find((o) => o.rowIndex === Number(rowIndex));
     if (!order) return;
 
-    const currentlyDone = isOrderDone(order);
-    const nextStatus = currentlyDone ? STATUS_PENDING : STATUS_DONE;
-    const statusColumn = resolveColumnKey("status");
+    const nextStatus = isWorkDone(order.workStatus) ? STATUS_PENDING : STATUS_DONE;
+    const statusColumn = state.isCleanSchema ? "สถานะงาน" : "สถานะ";
 
-    state.togglingRow = Number(rowIndex);
+    state.togglingRow = order.rowIndex;
     renderOrdersGrid();
-    if (state.activeDetailRow === Number(rowIndex)) {
-      renderDetailContent(order);
-    }
+    if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
 
     try {
       await apiPost({
         action: "toggleStatus",
-        rowIndex: Number(rowIndex),
+        rowIndex: order.rowIndex,
         status: nextStatus,
         statusColumn,
       });
 
-      order[statusColumn] = nextStatus;
+      order.workStatus = nextStatus;
       showToast(`อัปเดตสถานะเป็น "${nextStatus}" แล้ว`, "success");
       await fetchOrders(false);
     } catch (err) {
@@ -1065,25 +1630,21 @@
     } finally {
       state.togglingRow = null;
       renderAll();
-      if (state.activeDetailRow === Number(rowIndex)) {
-        const refreshed = state.orders.find(
-          (o) => Number(o.rowIndex) === Number(rowIndex)
-        );
+      if (state.activeDetailRow === order.rowIndex) {
+        const refreshed = state.orders.find((o) => o.rowIndex === order.rowIndex);
         if (refreshed) renderDetailContent(refreshed);
       }
     }
   }
 
   // =========================================================================
-  // Optional PIN Lock
+  // PIN Lock
   // =========================================================================
 
   function initPinLock() {
     const requiredPin = String(CONFIG.PIN_CODE || "").trim();
     if (!requiredPin) return false;
-
-    const unlocked = sessionStorage.getItem(PIN_SESSION_KEY) === "1";
-    if (unlocked) return false;
+    if (sessionStorage.getItem(PIN_SESSION_KEY) === "1") return false;
 
     el.pinOverlay.classList.remove("hidden");
     el.pinOverlay.classList.add("flex");
@@ -1108,38 +1669,97 @@
   }
 
   // =========================================================================
-  // Event Listeners & Initialization
+  // Events & Init
   // =========================================================================
 
   function bindEvents() {
     el.btnRefresh.addEventListener("click", () => fetchOrders(true));
     el.btnRetry.addEventListener("click", () => fetchOrders(true));
-
     el.btnAddDesktop.addEventListener("click", () => openFormSheet(null));
     el.btnAddMobile.addEventListener("click", () => openFormSheet(null));
     el.btnEmptyAdd.addEventListener("click", () => openFormSheet(null));
 
+    el.btnToggleCalendar.addEventListener("click", () => {
+      state.calendarVisible = !state.calendarVisible;
+      renderCalendar();
+    });
+
     el.btnResetDemo.addEventListener("click", () => {
-      const fresh = createSampleOrders();
-      saveDemoOrders(fresh);
+      saveDemoRows(createDemoRows());
       fetchOrders(false);
-      showToast("รีเซ็ตข้อมูลตัวอย่างเรียบร้อย", "info");
+      showToast("รีเซ็ตข้อมูลตัวอย่างแล้ว", "info");
     });
 
-    document.querySelectorAll(".filter-tab").forEach((btn) => {
+    // Month Navigation
+    el.btnPrevMonth.addEventListener("click", () => {
+      state.scopeMode = "month";
+      state.selectedDate = null;
+      if (state.viewMonth === 0) {
+        state.viewMonth = 11;
+        state.viewYear--;
+      } else {
+        state.viewMonth--;
+      }
+      renderAll();
+    });
+
+    el.btnNextMonth.addEventListener("click", () => {
+      state.scopeMode = "month";
+      state.selectedDate = null;
+      if (state.viewMonth === 11) {
+        state.viewMonth = 0;
+        state.viewYear++;
+      } else {
+        state.viewMonth++;
+      }
+      renderAll();
+    });
+
+    el.btnToggleScope.addEventListener("click", () => {
+      state.scopeMode = state.scopeMode === "all" ? "month" : "all";
+      state.selectedDate = null;
+      renderAll();
+    });
+
+    el.btnCalToday.addEventListener("click", () => {
+      const today = new Date();
+      state.scopeMode = "month";
+      state.viewYear = today.getFullYear();
+      state.viewMonth = today.getMonth();
+      state.selectedDate = toISODate(today);
+      renderAll();
+    });
+
+    el.calendarGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cal-date]");
+      if (!btn) return;
+      const iso = btn.dataset.calDate;
+      state.scopeMode = "month";
+      state.selectedDate = state.selectedDate === iso ? null : iso;
+      renderAll();
+    });
+
+    el.btnClearDate.addEventListener("click", () => {
+      state.selectedDate = null;
+      renderAll();
+    });
+
+    // Filters
+    document.querySelectorAll(".filter-tab, [data-summary-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.filter = btn.dataset.filter;
+        state.filter = btn.dataset.filter || btn.dataset.summaryFilter;
         renderAll();
       });
     });
 
-    document.querySelectorAll("[data-summary-filter]").forEach((btn) => {
+    document.querySelectorAll(".pay-filter-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.filter = btn.dataset.summaryFilter;
+        state.payFilter = btn.dataset.payFilter;
         renderAll();
       });
     });
 
+    // Search
     el.searchInput.addEventListener("input", (e) => {
       state.search = e.target.value;
       el.btnClearSearch.classList.toggle("hidden", !state.search);
@@ -1151,9 +1771,9 @@
       el.searchInput.value = "";
       el.btnClearSearch.classList.add("hidden");
       renderOrdersGrid();
-      el.searchInput.focus();
     });
 
+    // Orders Grid Delegation
     el.ordersGrid.addEventListener("click", (e) => {
       const toggleBtn = e.target.closest("[data-toggle-status]");
       if (toggleBtn) {
@@ -1162,51 +1782,133 @@
         return;
       }
 
-      const detailTrigger = e.target.closest("[data-open-detail]");
-      if (detailTrigger) {
-        openDetailSheet(Number(detailTrigger.dataset.openDetail));
+      const payBtn = e.target.closest("[data-open-payment]");
+      if (payBtn) {
+        e.stopPropagation();
+        openPaymentSheet(Number(payBtn.dataset.openPayment));
+        return;
       }
+
+      const card = e.target.closest("[data-open-detail]");
+      if (card) openDetailSheet(Number(card.dataset.openDetail));
     });
 
+    // Detail Sheet
     el.detailSheet.addEventListener("click", (e) => {
-      if (
-        e.target === el.detailSheet ||
-        e.target.closest("[data-close-detail]")
-      ) {
+      if (e.target === el.detailSheet || e.target.closest("[data-close-detail]")) {
         closeDetailSheet();
       }
     });
-
     el.btnDetailToggle.addEventListener("click", () => {
-      if (state.activeDetailRow !== null) {
-        handleToggleStatus(state.activeDetailRow);
-      }
+      if (state.activeDetailRow !== null) handleToggleStatus(state.activeDetailRow);
     });
-
+    el.btnDetailPayment.addEventListener("click", () => {
+      if (state.activeDetailRow !== null) openPaymentSheet(state.activeDetailRow);
+    });
     el.btnDetailEdit.addEventListener("click", () => {
-      const order = state.orders.find(
-        (o) => Number(o.rowIndex) === Number(state.activeDetailRow)
-      );
+      const order = state.orders.find((o) => o.rowIndex === state.activeDetailRow);
       if (order) {
         closeDetailSheet();
         openFormSheet(order);
       }
     });
 
+    // Payment Sheet
+    el.paymentSheet.addEventListener("click", (e) => {
+      if (e.target === el.paymentSheet || e.target.closest("[data-close-payment]")) {
+        closePaymentSheet();
+      }
+    });
+    document.querySelectorAll(".quick-pay-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.quickPay;
+        state.paymentSelectedStatus = val;
+        const total = Number(el.payTotalInput.value) || 0;
+        if (val === PAY_PAID) el.payPaidInput.value = total;
+        else if (val === PAY_UNPAID) el.payPaidInput.value = 0;
+        else if (val === PAY_PARTIAL && Number(el.payPaidInput.value) >= total) {
+          el.payPaidInput.value = "";
+          el.payPaidInput.focus();
+        }
+        updatePaymentSheetUI();
+      });
+    });
+    el.payTotalInput.addEventListener("input", () => {
+      if (state.paymentSelectedStatus === PAY_PAID) {
+        el.payPaidInput.value = el.payTotalInput.value;
+      }
+      updatePaymentSheetUI();
+    });
+    el.payPaidInput.addEventListener("input", () => {
+      const total = Number(el.payTotalInput.value) || 0;
+      const paid = Number(el.payPaidInput.value) || 0;
+      state.paymentSelectedStatus = computePayStatus(total, paid);
+      updatePaymentSheetUI();
+    });
+    el.paymentForm.addEventListener("submit", handlePaymentSubmit);
+
+    // Order Form Sheet
     el.formSheet.addEventListener("click", (e) => {
       if (e.target === el.formSheet || e.target.closest("[data-close-form]")) {
         closeFormSheet();
       }
     });
-    el.orderForm.addEventListener("submit", handleFormSubmit);
+    document.querySelectorAll("[data-quick-date]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        el.fDate.value = getOffsetISO(Number(btn.dataset.quickDate));
+      });
+    });
+    el.btnAddBouquet.addEventListener("click", () => {
+      state.formBouquets.push({ size: "", detail: "", card: "" });
+      renderFormBouquets();
+    });
+    el.bouquetsContainer.addEventListener("input", (e) => {
+      const idx = Number(e.target.dataset.bIdx);
+      const field = e.target.dataset.bField;
+      if (!isNaN(idx) && field && state.formBouquets[idx]) {
+        state.formBouquets[idx][field] = e.target.value;
+      }
+    });
+    el.bouquetsContainer.addEventListener("click", (e) => {
+      const rm = e.target.closest("[data-remove-bouquet]");
+      if (!rm) return;
+      const idx = Number(rm.dataset.removeBouquet);
+      if (state.formBouquets.length > 1) {
+        state.formBouquets.splice(idx, 1);
+        renderFormBouquets();
+      }
+    });
+    document.querySelectorAll(".form-pay-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.formPay;
+        state.formPayStatus = val;
+        const total = Number(el.fTotal.value) || 0;
+        if (val === PAY_PAID) el.fPaid.value = total;
+        else if (val === PAY_UNPAID) el.fPaid.value = 0;
+        else if (val === PAY_PARTIAL && Number(el.fPaid.value) >= total) {
+          el.fPaid.value = "";
+          el.fPaid.focus();
+        }
+        updateFormPaymentUI();
+      });
+    });
+    el.fTotal.addEventListener("input", () => {
+      if (state.formPayStatus === PAY_PAID) el.fPaid.value = el.fTotal.value;
+      updateFormPaymentUI();
+    });
+    el.fPaid.addEventListener("input", () => {
+      const total = Number(el.fTotal.value) || 0;
+      const paid = Number(el.fPaid.value) || 0;
+      state.formPayStatus = computePayStatus(total, paid);
+      updateFormPaymentUI();
+    });
+    el.orderForm.addEventListener("submit", handleOrderFormSubmit);
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (el.formSheet.classList.contains("open")) {
-          closeFormSheet();
-        } else if (el.detailSheet.classList.contains("open")) {
-          closeDetailSheet();
-        }
+        if (el.paymentSheet.classList.contains("open")) closePaymentSheet();
+        else if (el.formSheet.classList.contains("open")) closeFormSheet();
+        else if (el.detailSheet.classList.contains("open")) closeDetailSheet();
       }
     });
   }
@@ -1216,21 +1918,12 @@
       el.shopName.textContent = CONFIG.SHOP_NAME;
       document.title = `${CONFIG.SHOP_NAME} — ระบบจัดการออเดอร์ร้านดอกไม้`;
     }
-    if (CONFIG.SHOP_SUBTITLE) {
-      el.shopSubtitle.textContent = CONFIG.SHOP_SUBTITLE;
-    }
-
-    if (isDemoMode) {
-      el.demoBanner.classList.remove("hidden");
-      el.syncBadgeText.textContent = "โหมดทดลอง";
-    }
+    if (CONFIG.SHOP_SUBTITLE) el.shopSubtitle.textContent = CONFIG.SHOP_SUBTITLE;
+    if (isDemoMode) el.demoBanner.classList.remove("hidden");
 
     bindEvents();
-
     const locked = initPinLock();
-    if (!locked) {
-      fetchOrders(true);
-    }
+    if (!locked) fetchOrders(true);
   }
 
   document.addEventListener("DOMContentLoaded", init);
