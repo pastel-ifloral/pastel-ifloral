@@ -92,6 +92,20 @@ body {
   color: var(--rose-unpaid-text);
 }
 
+.badge-delivery-pending {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+}
+
+.badge-delivery-done {
+  background-color: #d8f3dc;
+  color: #2d6a4f;
+}
+
+.cal-dot-deliver {
+  background-color: #3b82f6;
+}
+
 /* iPhone-Style Calendar Day Cell */
 .cal-day {
   min-height: 52px;

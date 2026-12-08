@@ -459,12 +459,15 @@
                   ปฏิทินงานประจำเดือน
                 </h2>
               </div>
-              <div class="flex items-center gap-3 text-[11px] text-ink-muted">
+              <div class="flex items-center gap-2 sm:gap-3 text-[11px] text-ink-muted flex-wrap justify-end">
                 <span class="inline-flex items-center gap-1">
-                  <span class="h-2 w-2 rounded-full cal-dot-pending"></span>รอจัด
+                  <span class="h-2 w-2 rounded-full cal-dot-pending"></span>ต้องจัด
                 </span>
                 <span class="inline-flex items-center gap-1">
-                  <span class="h-2 w-2 rounded-full cal-dot-done"></span>เสร็จแล้ว
+                  <span class="h-2 w-2 rounded-full cal-dot-deliver"></span>รอส่ง
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <span class="h-2 w-2 rounded-full cal-dot-done"></span>ส่งแล้ว
                 </span>
                 <button
                   id="btn-cal-today"
@@ -608,6 +611,60 @@
               class="pay-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
             >
               จ่ายครบแล้ว
+            </button>
+          </div>
+
+          <!-- Delivery Filter Chips -->
+          <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            <span class="shrink-0 text-xs text-ink-muted">การจัดส่ง:</span>
+            <button
+              type="button"
+              data-del-filter="all"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              ทั้งหมด
+            </button>
+            <button
+              type="button"
+              data-del-filter="to_deliver"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              🚚 รอส่ง
+            </button>
+            <button
+              type="button"
+              data-del-filter="delivered"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              ✅ ส่งแล้ว
+            </button>
+            <button
+              type="button"
+              data-del-filter="จัดส่งเอง"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              จัดส่งเอง
+            </button>
+            <button
+              type="button"
+              data-del-filter="ส่งแกร็ป"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              ส่งแกร็ป
+            </button>
+            <button
+              type="button"
+              data-del-filter="ส่ง EMS"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              ส่ง EMS
+            </button>
+            <button
+              type="button"
+              data-del-filter="มารับเอง"
+              class="del-filter-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition"
+            >
+              มารับเอง
             </button>
           </div>
         </section>
@@ -765,6 +822,10 @@
                 class="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
               ></span>
               <span
+                id="detail-delivery-badge"
+                class="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
+              ></span>
+              <span
                 id="detail-order-id"
                 class="text-xs font-medium text-ink-muted"
               ></span>
@@ -792,26 +853,33 @@
         ></div>
 
         <div
-          class="pb-safe flex items-center gap-2 border-t border-blush-100 bg-cream/80 px-5 pt-3.5"
+          class="pb-safe grid grid-cols-2 sm:flex sm:items-center gap-2 border-t border-blush-100 bg-cream/80 px-5 pt-3.5"
         >
           <button
             id="btn-detail-toggle"
             type="button"
-            class="touch-target flex-1 inline-flex items-center justify-center gap-1.5 rounded-2xl px-3 py-3 text-sm font-medium transition active:scale-[0.98]"
+            class="touch-target sm:flex-1 inline-flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-xs sm:text-sm font-medium transition active:scale-[0.98]"
           >
             สลับสถานะ
           </button>
           <button
+            id="btn-detail-delivery"
+            type="button"
+            class="touch-target sm:flex-1 inline-flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-xs sm:text-sm font-medium transition active:scale-[0.98]"
+          >
+            🚚 ส่งแล้ว
+          </button>
+          <button
             id="btn-detail-payment"
             type="button"
-            class="touch-target inline-flex items-center justify-center gap-1 rounded-2xl bg-lavender-100 px-3.5 py-3 text-sm font-medium text-lavender-700 hover:bg-purple-200/70 transition active:scale-[0.98]"
+            class="touch-target inline-flex items-center justify-center gap-1 rounded-2xl bg-lavender-100 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-lavender-700 hover:bg-purple-200/70 transition active:scale-[0.98]"
           >
             💳 จ่ายเงิน
           </button>
           <button
             id="btn-detail-edit"
             type="button"
-            class="touch-target inline-flex items-center justify-center gap-1 rounded-2xl border border-blush-300 bg-white px-4 py-3 text-sm font-medium text-blush-500 hover:bg-blush-50 transition active:scale-[0.98]"
+            class="touch-target inline-flex items-center justify-center gap-1 rounded-2xl border border-blush-300 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-blush-500 hover:bg-blush-50 transition active:scale-[0.98]"
           >
             ✏️ แก้ไข
           </button>
@@ -1017,27 +1085,25 @@
                 <label for="f-channel" class="mb-1 block text-xs font-medium text-ink"
                   >ช่องทางติดต่อ</label
                 >
-                <input
+                <select
                   id="f-channel"
-                  type="text"
-                  list="channel-suggestions"
-                  placeholder="เช่น line @, IG, FB"
                   class="touch-target w-full rounded-2xl border border-blush-200/80 bg-warm/70 px-4 py-2.5 text-sm text-ink focus:border-blush-400 focus:bg-white focus:outline-none"
-                />
-                <datalist id="channel-suggestions">
-                  <option value="line @"></option>
-                  <option value="IG"></option>
-                  <option value="FB"></option>
-                  <option value="หน้าร้าน"></option>
-                </datalist>
+                >
+                  <option value="Line ร้าน">Line ร้าน</option>
+                  <option value="Line แม่ค้า">Line แม่ค้า</option>
+                  <option value="Facebook ร้าน">Facebook ร้าน</option>
+                  <option value="Facebook แม่ค้า">Facebook แม่ค้า</option>
+                  <option value="IG ร้าน">IG ร้าน</option>
+                  <option value="IG แม่ค้า">IG แม่ค้า</option>
+                </select>
               </div>
             </div>
 
-            <!-- Friendly Date Picker + Quick Chips -->
-            <div class="rounded-2xl bg-blush-50/60 p-3.5 border border-blush-200/50 space-y-2.5">
+            <!-- Friendly Date & Time Picker + Delivery Method (4 options) -->
+            <div class="rounded-2xl bg-blush-50/60 p-3.5 border border-blush-200/50 space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <label for="f-date" class="text-xs font-semibold text-ink"
-                  >📅 วันที่รับ / จัดส่ง</label
+                  >📅 วัน - เวลา ที่รับ / จัดส่ง</label
                 >
                 <div class="flex items-center gap-1.5">
                   <button
@@ -1063,18 +1129,84 @@
                   </button>
                 </div>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  id="f-date"
-                  type="date"
-                  class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3.5 py-2.5 text-sm text-ink focus:border-blush-400 focus:outline-none"
-                />
-                <input
-                  id="f-delivery"
-                  type="text"
-                  placeholder="เวลา / วิธีจัดส่ง (เช่น จัดส่งหลัง 16.00)"
-                  class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3.5 py-2.5 text-sm text-ink focus:border-blush-400 focus:outline-none"
-                />
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label for="f-date" class="mb-1 block text-[11px] text-ink-muted">วันที่</label>
+                  <input
+                    id="f-date"
+                    type="date"
+                    class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label for="f-time" class="mb-1 block text-[11px] text-ink-muted">เวลา (ถ้ามี)</label>
+                  <input
+                    id="f-time"
+                    type="time"
+                    class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <!-- 4 Delivery Methods -->
+              <div class="space-y-2 pt-1">
+                <div class="text-xs font-semibold text-ink">🚚 วิธีจัดส่ง / รับสินค้า</div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-form-delivery="จัดส่งเอง"
+                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
+                  >
+                    1. จัดส่งเอง
+                  </button>
+                  <button
+                    type="button"
+                    data-form-delivery="ส่งแกร็ป"
+                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
+                  >
+                    2. ส่งแกร็ป
+                  </button>
+                  <button
+                    type="button"
+                    data-form-delivery="ส่ง EMS"
+                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
+                  >
+                    3. ส่ง EMS
+                  </button>
+                  <button
+                    type="button"
+                    data-form-delivery="มารับเอง"
+                    class="form-delivery-btn touch-target rounded-xl border px-2.5 py-2 text-xs font-medium transition"
+                  >
+                    4. มารับเอง
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div class="sm:col-span-2">
+                    <label id="f-delivery-place-label" for="f-delivery-place" class="mb-1 block text-[11px] text-ink-muted"
+                      >สถานที่จัดส่ง (ที่ไหน)</label
+                    >
+                    <input
+                      id="f-delivery-place"
+                      type="text"
+                      placeholder="ระบุสถานที่ / ที่อยู่จัดส่ง..."
+                      class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3.5 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label for="f-delivery-status" class="mb-1 block text-[11px] text-ink-muted"
+                      >สถานะจัดส่ง</label
+                    >
+                    <select
+                      id="f-delivery-status"
+                      class="touch-target w-full rounded-xl border border-blush-200 bg-white px-3 py-2 text-sm text-ink focus:border-blush-400 focus:outline-none"
+                    >
+                      <option value="รอส่ง">รอส่ง</option>
+                      <option value="ส่งแล้ว">ส่งแล้ว</option>
+                    </select>
+                  </div>
+                </div>
               </div>
             </div>
 
