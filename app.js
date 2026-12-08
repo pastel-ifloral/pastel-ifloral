@@ -875,6 +875,57 @@
   }
 
   // =========================================================================
+  // Instant Local Cache (Stale-While-Revalidate) + Background Sync Queue
+  // =========================================================================
+
+  const LIVE_CACHE_KEY = "pastel_ifloral_live_cache_v1";
+  let pendingSyncCount = 0;
+
+  function saveOrdersCache() {
+    if (isDemoMode) return;
+    try {
+      localStorage.setItem(
+        LIVE_CACHE_KEY,
+        JSON.stringify({
+          headers: state.headers,
+          orders: state.orders,
+          isCleanSchema: state.isCleanSchema,
+          ts: Date.now(),
+        })
+      );
+    } catch (_) {}
+  }
+
+  function loadOrdersCache() {
+    if (isDemoMode) return false;
+    try {
+      const raw = localStorage.getItem(LIVE_CACHE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.orders) && parsed.orders.length > 0) {
+        state.headers = parsed.headers || [];
+        state.orders = parsed.orders;
+        state.isCleanSchema = Boolean(parsed.isCleanSchema);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function setSyncIndicator(delta) {
+    pendingSyncCount = Math.max(0, pendingSyncCount + delta);
+    if (pendingSyncCount > 0) {
+      el.refreshIcon.classList.add("animate-spin");
+      el.syncBadgeText.textContent = "กำลังซิงก์ชีต...";
+    } else {
+      el.refreshIcon.classList.remove("animate-spin");
+      el.syncBadgeText.textContent = isDemoMode
+        ? "โหมดทดลอง"
+        : "ซิงก์ Google Sheet แล้ว ✓";
+    }
+  }
+
+  // =========================================================================
   // Data Fetching & Smart Month Scoping
   // =========================================================================
 
@@ -883,7 +934,21 @@
     el.errorState.classList.add("hidden");
     el.refreshIcon.classList.add("animate-spin");
 
-    if (showSkeleton) {
+    // Instant 0ms startup from localStorage cache while fetching fresh data in background!
+    let showedCache = false;
+    if (showSkeleton && state.orders.length === 0 && loadOrdersCache()) {
+      showedCache = true;
+      if (!state.didInitialMonthPick) {
+        state.didInitialMonthPick = true;
+        const today = new Date();
+        state.viewYear = today.getFullYear();
+        state.viewMonth = today.getMonth();
+      }
+      renderAll();
+      el.syncBadgeText.textContent = "กำลังอัปเดตล่าสุด...";
+    }
+
+    if (showSkeleton && !showedCache) {
       el.ordersGrid.classList.add("hidden");
       el.emptyState.classList.add("hidden");
       el.skeletonGrid.classList.remove("hidden");
@@ -894,9 +959,8 @@
       const result = await apiGetOrders();
       state.headers = Array.isArray(result.headers) ? result.headers : [];
       state.orders = normalizeSheetRows(state.headers, result.orders || []);
+      saveOrdersCache();
 
-      // Default to current real-world month so monthly metrics auto-reset each new month
-      // (User can tap any previous/future month pill or ◀ ▶ anytime)
       if (!state.didInitialMonthPick) {
         state.didInitialMonthPick = true;
         const today = new Date();
@@ -911,9 +975,7 @@
       el.lastUpdated.textContent = `อัปเดตล่าสุด ${nowStr} น.`;
       el.syncBadgeText.textContent = isDemoMode
         ? "โหมดทดลอง"
-        : state.isCleanSchema
-          ? "Google Sheet (จัดระเบียบแล้ว)"
-          : "เชื่อมต่อ Google Sheet แล้ว";
+        : "ซิงก์ Google Sheet แล้ว ✓";
 
       renderAll();
 
@@ -926,15 +988,17 @@
       }
     } catch (err) {
       console.error("fetchOrders error:", err);
-      el.skeletonGrid.classList.add("hidden");
-      el.ordersGrid.classList.add("hidden");
-      el.emptyState.classList.add("hidden");
-      el.errorMessage.textContent = err.message || "โปรดตรวจสอบการเชื่อมต่ออินเทอร์เน็ต";
-      el.errorState.classList.remove("hidden");
+      if (!showedCache) {
+        el.skeletonGrid.classList.add("hidden");
+        el.ordersGrid.classList.add("hidden");
+        el.emptyState.classList.add("hidden");
+        el.errorMessage.textContent = err.message || "โปรดตรวจสอบการเชื่อมต่ออินเทอร์เน็ต";
+        el.errorState.classList.remove("hidden");
+      }
       showToast("โหลดข้อมูลไม่สำเร็จ", "error");
     } finally {
       state.loading = false;
-      el.refreshIcon.classList.remove("animate-spin");
+      if (pendingSyncCount === 0) el.refreshIcon.classList.remove("animate-spin");
       el.skeletonGrid.classList.add("hidden");
       el.skeletonGrid.classList.remove("grid");
     }
@@ -1805,53 +1869,65 @@
 
   async function handlePaymentSubmit(e) {
     e.preventDefault();
-    if (state.saving || !state.activePaymentOrder) return;
+    if (!state.activePaymentOrder) return;
 
+    const targetOrder = state.activePaymentOrder;
     const total = Number(el.payTotalInput.value) || 0;
     const paid = Number(el.payPaidInput.value) || 0;
     const payStatus = computePayStatus(total, paid, state.paymentSelectedStatus);
 
-    state.saving = true;
-    el.btnSavePayment.disabled = true;
-    el.paySpinner.classList.remove("hidden");
-    el.paySaveText.textContent = "กำลังบันทึก...";
+    // Snapshot for rollback if network fails
+    const prev = {
+      totalAmount: targetOrder.totalAmount,
+      paidAmount: targetOrder.paidAmount,
+      paymentStatus: targetOrder.paymentStatus,
+    };
 
-    try {
-      // Use updateOrder directly on ยอดรวม / จ่ายแล้ว / สถานะการจ่ายเงิน so it works immediately with live Apps Script!
-      const payPayload = state.headers.includes("ยอดรวม")
-        ? {
-            "ยอดรวม": total,
-            "จ่ายแล้ว": paid,
-            "สถานะการจ่ายเงิน": payStatus,
-          }
-        : {
-            "ชำระเงิน":
-              payStatus === PAY_PAID
-                ? `ยอด ${total} จ่ายครบแล้ว ${paid}`
-                : payStatus === PAY_PARTIAL
-                  ? `ยอด ${total} จ่ายแล้ว ${paid}`
-                  : `ยอด ${total} ยังไม่จ่าย`,
-          };
-
-      await apiPost({
-        action: "updateOrder",
-        rowIndex: state.activePaymentOrder.rowIndex,
-        data: payPayload,
-      });
-
-      showToast(`อัปเดตสถานะเป็น "${payStatus}" แล้ว`, "success");
-      state.saving = false;
-      closePaymentSheet();
-      await fetchOrders(false);
-    } catch (err) {
-      console.error("updatePayment error:", err);
-      showToast(err.message || "บันทึกการชำระเงินไม่สำเร็จ", "error");
-    } finally {
-      state.saving = false;
-      el.btnSavePayment.disabled = false;
-      el.paySpinner.classList.add("hidden");
-      el.paySaveText.textContent = "บันทึกการชำระเงิน";
+    // 0ms Instant Optimistic UI Update!
+    targetOrder.totalAmount = total;
+    targetOrder.paidAmount = paid;
+    targetOrder.paymentStatus = payStatus;
+    saveOrdersCache();
+    closePaymentSheet();
+    renderAll();
+    if (state.activeDetailRow === targetOrder.rowIndex) {
+      renderDetailContent(targetOrder);
     }
+    showToast(`อัปเดตการจ่ายเงิน "${payStatus}" แล้ว`, "success");
+
+    // Sync to Google Sheet in background (no waiting!)
+    setSyncIndicator(1);
+    const payPayload = state.headers.includes("ยอดรวม")
+      ? {
+          "ยอดรวม": total,
+          "จ่ายแล้ว": paid,
+          "สถานะการจ่ายเงิน": payStatus,
+        }
+      : {
+          "ชำระเงิน":
+            payStatus === PAY_PAID
+              ? `ยอด ${total} จ่ายครบแล้ว ${paid}`
+              : payStatus === PAY_PARTIAL
+                ? `ยอด ${total} จ่ายแล้ว ${paid}`
+                : `ยอด ${total} ยังไม่จ่าย`,
+        };
+
+    apiPost({
+      action: "updateOrder",
+      rowIndex: targetOrder.rowIndex,
+      data: payPayload,
+    })
+      .catch((err) => {
+        console.error("updatePayment error:", err);
+        Object.assign(targetOrder, prev);
+        saveOrdersCache();
+        renderAll();
+        if (state.activeDetailRow === targetOrder.rowIndex) {
+          renderDetailContent(targetOrder);
+        }
+        showToast("บันทึกไม่สำเร็จ กรุณาลองใหม่", "error");
+      })
+      .finally(() => setSyncIndicator(-1));
   }
 
   // =========================================================================
@@ -2123,85 +2199,153 @@
       "อัปเดตล่าสุด": nowTimestamp,
     };
 
-    state.saving = true;
-    el.btnSaveOrder.disabled = true;
-    el.saveSpinner.classList.remove("hidden");
-    el.saveBtnText.textContent = "กำลังบันทึก...";
+    // 0ms Instant Optimistic Update for Edit / Create!
+    const editTarget = state.editingOrder;
+    const channelVal = el.fChannel.value.trim();
+    const deliveryPlaceVal = el.fDeliveryPlace.value.trim();
+    const deliveryStatusVal = el.fDeliveryStatus.value;
+    const workStatusVal = el.fStatus.value;
+    const noteVal = el.fNote.value.trim();
 
-    try {
-      if (state.editingOrder) {
-        await apiPost({
-          action: "updateOrder",
-          rowIndex: state.editingOrder.rowIndex,
-          data: payloadData,
-        });
-        showToast("แก้ไขข้อมูลออเดอร์เรียบร้อยแล้ว", "success");
-      } else {
-        await apiPost({ action: "addOrder", data: payloadData });
-        showToast("เพิ่มออเดอร์ใหม่เรียบร้อยแล้ว", "success");
-      }
+    if (editTarget) {
+      const prevSnapshot = { ...editTarget, bouquets: editTarget.bouquets.map((b) => ({ ...b })) };
 
-      state.saving = false;
+      editTarget.customerName = customerName;
+      editTarget.contactChannel = channelVal;
+      editTarget.dateISO = dateISO;
+      editTarget.dateRaw = dateISO;
+      editTarget.deliveryTime = selectedTime;
+      editTarget.prepDateISO = prepDateISO;
+      editTarget.prepTime = prepTime;
+      editTarget.deliveryType = state.formDeliveryType;
+      editTarget.deliveryPlace = deliveryPlaceVal;
+      editTarget.deliveryStatus = deliveryStatusVal;
+      editTarget.bouquets = bouquetsToSave.map((b) => ({ ...b }));
+      editTarget.bouquetCount = bouquetsToSave.length;
+      editTarget.totalAmount = total;
+      editTarget.paidAmount = paid;
+      editTarget.paymentStatus = payStatus;
+      editTarget.workStatus = workStatusVal;
+      editTarget.note = noteVal;
+      editTarget.updatedAt = nowTimestamp;
+
+      saveOrdersCache();
       closeFormSheet();
-      await fetchOrders(false);
-    } catch (err) {
-      console.error("save order error:", err);
-      showToast(err.message || "บันทึกข้อมูลไม่สำเร็จ", "error");
-    } finally {
-      state.saving = false;
-      el.btnSaveOrder.disabled = false;
-      el.saveSpinner.classList.add("hidden");
-      el.saveBtnText.textContent = state.editingOrder
-        ? "บันทึกการแก้ไข"
-        : "บันทึกออเดอร์";
-    }
-  }
-
-  // =========================================================================
-  // Quick Work Status Toggle
-  // =========================================================================
-
-  async function handleToggleStatus(rowIndex) {
-    if (state.togglingRow !== null) return;
-    const order = state.orders.find((o) => o.rowIndex === Number(rowIndex));
-    if (!order) return;
-
-    const nextStatus = isWorkDone(order.workStatus) ? STATUS_PENDING : STATUS_DONE;
-    const statusColumn = state.isCleanSchema ? "สถานะงาน" : "สถานะ";
-
-    state.togglingRow = order.rowIndex;
-    renderOrdersGrid();
-    if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
-
-    try {
-      await apiPost({
-        action: "toggleStatus",
-        rowIndex: order.rowIndex,
-        status: nextStatus,
-        statusColumn,
-      });
-
-      order.workStatus = nextStatus;
-      showToast(`อัปเดตสถานะเป็น "${nextStatus}" แล้ว`, "success");
-      await fetchOrders(false);
-    } catch (err) {
-      console.error("toggleStatus error:", err);
-      showToast(err.message || "เปลี่ยนสถานะไม่สำเร็จ", "error");
-    } finally {
-      state.togglingRow = null;
       renderAll();
-      if (state.activeDetailRow === order.rowIndex) {
-        const refreshed = state.orders.find((o) => o.rowIndex === order.rowIndex);
-        if (refreshed) renderDetailContent(refreshed);
-      }
+      showToast("บันทึกการแก้ไขเรียบร้อยแล้ว", "success");
+
+      setSyncIndicator(1);
+      apiPost({
+        action: "updateOrder",
+        rowIndex: editTarget.rowIndex,
+        data: payloadData,
+      })
+        .catch((err) => {
+          console.error("updateOrder error:", err);
+          Object.assign(editTarget, prevSnapshot);
+          saveOrdersCache();
+          renderAll();
+          showToast("ซิงก์ข้อมูลไม่สำเร็จ กรุณาลองใหม่", "error");
+        })
+        .finally(() => setSyncIndicator(-1));
+      return;
     }
+
+    // Create new order optimistically!
+    const tempRowIndex =
+      state.orders.reduce((m, o) => Math.max(m, Number(o.rowIndex) || 1), 1) + 1;
+    const newOrderObj = {
+      rowIndex: tempRowIndex,
+      orderId: `#${state.orders.length + 1}`,
+      dateISO,
+      dateRaw: dateISO,
+      prepDateISO,
+      prepTime,
+      deliveryMethod: placeCell,
+      deliveryType: state.formDeliveryType,
+      deliveryPlace: deliveryPlaceVal,
+      deliveryTime: selectedTime,
+      deliveryStatus: deliveryStatusVal,
+      customerName,
+      contactChannel: channelVal,
+      bouquets: bouquetsToSave.map((b) => ({ ...b })),
+      bouquetCount: bouquetsToSave.length,
+      totalAmount: total,
+      paidAmount: paid,
+      paymentStatus: payStatus,
+      workStatus: workStatusVal,
+      note: noteVal,
+      updatedAt: nowTimestamp,
+      raw: payloadData,
+    };
+
+    state.orders.push(newOrderObj);
+    saveOrdersCache();
+    closeFormSheet();
+    renderAll();
+    showToast("เพิ่มออเดอร์ใหม่เรียบร้อยแล้ว", "success");
+
+    setSyncIndicator(1);
+    apiPost({ action: "addOrder", data: payloadData })
+      .then((res) => {
+        if (res && res.rowIndex) {
+          newOrderObj.rowIndex = Number(res.rowIndex);
+          saveOrdersCache();
+        }
+      })
+      .catch((err) => {
+        console.error("addOrder error:", err);
+        state.orders = state.orders.filter((o) => o !== newOrderObj);
+        saveOrdersCache();
+        renderAll();
+        showToast("เพิ่มออเดอร์ไม่สำเร็จ กรุณาลองใหม่", "error");
+      })
+      .finally(() => setSyncIndicator(-1));
   }
 
-  async function handleToggleDelivery(rowIndex) {
-    if (state.togglingDeliveryRow !== null) return;
+  // =========================================================================
+  // Instant 0ms Work Status & Delivery Status Toggles (No waiting!)
+  // =========================================================================
+
+  function handleToggleStatus(rowIndex) {
     const order = state.orders.find((o) => o.rowIndex === Number(rowIndex));
     if (!order) return;
 
+    const prevStatus = order.workStatus;
+    const nextStatus = isWorkDone(order.workStatus) ? STATUS_PENDING : STATUS_DONE;
+    const statusColumn = state.headers.includes("สถานะงาน") ? "สถานะงาน" : "สถานะ";
+
+    // Instant 0ms UI update!
+    order.workStatus = nextStatus;
+    order.updatedAt = formatNowThaiTimestamp();
+    saveOrdersCache();
+    renderAll();
+    if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
+    showToast(`อัปเดตสถานะเป็น "${nextStatus}" แล้ว`, "success");
+
+    setSyncIndicator(1);
+    apiPost({
+      action: "toggleStatus",
+      rowIndex: order.rowIndex,
+      status: nextStatus,
+      statusColumn,
+    })
+      .catch((err) => {
+        console.error("toggleStatus error:", err);
+        order.workStatus = prevStatus;
+        saveOrdersCache();
+        renderAll();
+        if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
+        showToast("เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่", "error");
+      })
+      .finally(() => setSyncIndicator(-1));
+  }
+
+  function handleToggleDelivery(rowIndex) {
+    const order = state.orders.find((o) => o.rowIndex === Number(rowIndex));
+    if (!order) return;
+
+    const prevDelStatus = order.deliveryStatus;
     const nextDelStatus = order.deliveryStatus === "ส่งแล้ว" ? "รอส่ง" : "ส่งแล้ว";
     const updatedDeliveryStr = serializeDeliveryInfo({
       type: order.deliveryType || "จัดส่งเอง",
@@ -2211,45 +2355,42 @@
       prepDateISO: order.prepDateISO || "",
       prepTime: order.prepTime || "",
     });
+    const nowTimestamp = formatNowThaiTimestamp();
 
-    state.togglingDeliveryRow = order.rowIndex;
-    renderOrdersGrid();
+    // Instant 0ms UI update!
+    order.deliveryStatus = nextDelStatus;
+    order.updatedAt = nowTimestamp;
+    saveOrdersCache();
+    renderAll();
     if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
+    showToast(`อัปเดตการจัดส่งเป็น "${nextDelStatus}" แล้ว`, "success");
 
-    try {
-      const nowTimestamp = formatNowThaiTimestamp();
-      const delPayload = state.headers.includes("สถานะการจัดส่ง")
-        ? { "สถานะการจัดส่ง": nextDelStatus, "อัปเดตล่าสุด": nowTimestamp }
-        : {
-            [state.headers.includes("วิธีจัดส่ง/สถานที่")
-              ? "วิธีจัดส่ง/สถานที่"
-              : state.headers.includes("เวลา/วิธีจัดส่ง")
-                ? "เวลา/วิธีจัดส่ง"
-                : "จัดส่ง/รับเอง เวลา"]: updatedDeliveryStr,
-            "อัปเดตล่าสุด": nowTimestamp,
-          };
+    setSyncIndicator(1);
+    const delPayload = state.headers.includes("สถานะการจัดส่ง")
+      ? { "สถานะการจัดส่ง": nextDelStatus, "อัปเดตล่าสุด": nowTimestamp }
+      : {
+          [state.headers.includes("วิธีจัดส่ง/สถานที่")
+            ? "วิธีจัดส่ง/สถานที่"
+            : state.headers.includes("เวลา/วิธีจัดส่ง")
+              ? "เวลา/วิธีจัดส่ง"
+              : "จัดส่ง/รับเอง เวลา"]: updatedDeliveryStr,
+          "อัปเดตล่าสุด": nowTimestamp,
+        };
 
-      await apiPost({
-        action: "updateOrder",
-        rowIndex: order.rowIndex,
-        data: delPayload,
-      });
-
-      order.deliveryStatus = nextDelStatus;
-      order.deliveryMethod = updatedDeliveryStr;
-      showToast(`อัปเดตการจัดส่งเป็น "${nextDelStatus}" แล้ว`, "success");
-      await fetchOrders(false);
-    } catch (err) {
-      console.error("toggleDelivery error:", err);
-      showToast(err.message || "อัปเดตการจัดส่งไม่สำเร็จ", "error");
-    } finally {
-      state.togglingDeliveryRow = null;
-      renderAll();
-      if (state.activeDetailRow === order.rowIndex) {
-        const refreshed = state.orders.find((o) => o.rowIndex === order.rowIndex);
-        if (refreshed) renderDetailContent(refreshed);
-      }
-    }
+    apiPost({
+      action: "updateOrder",
+      rowIndex: order.rowIndex,
+      data: delPayload,
+    })
+      .catch((err) => {
+        console.error("toggleDelivery error:", err);
+        order.deliveryStatus = prevDelStatus;
+        saveOrdersCache();
+        renderAll();
+        if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
+        showToast("อัปเดตการจัดส่งไม่สำเร็จ กรุณาลองใหม่", "error");
+      })
+      .finally(() => setSyncIndicator(-1));
   }
 
   // =========================================================================
