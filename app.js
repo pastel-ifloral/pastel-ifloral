@@ -104,9 +104,22 @@
 
     btnPrevMonth: document.getElementById("btn-prev-month"),
     btnNextMonth: document.getElementById("btn-next-month"),
+    btnJumpThisMonth: document.getElementById("btn-jump-this-month"),
     btnToggleScope: document.getElementById("btn-toggle-scope"),
     monthLabel: document.getElementById("month-label"),
+    badgeThisMonth: document.getElementById("badge-this-month"),
     monthScopeHint: document.getElementById("month-scope-hint"),
+    monthPillsBar: document.getElementById("month-pills-bar"),
+
+    allOrdersCount: document.getElementById("all-orders-count"),
+    allBouquetsCount: document.getElementById("all-bouquets-count"),
+    allRevPaid: document.getElementById("all-rev-paid"),
+    allRevTotal: document.getElementById("all-rev-total"),
+    allPendingCount: document.getElementById("all-pending-count"),
+    allRevRemaining: document.getElementById("all-rev-remaining"),
+    btnViewAllOrders: document.getElementById("btn-view-all-orders"),
+    btnAllPending: document.getElementById("btn-all-pending"),
+    btnAllUnpaid: document.getElementById("btn-all-unpaid"),
 
     revPaid: document.getElementById("rev-paid"),
     revTotal: document.getElementById("rev-total"),
@@ -655,24 +668,13 @@
       state.headers = Array.isArray(result.headers) ? result.headers : [];
       state.orders = normalizeSheetRows(state.headers, result.orders || []);
 
-      // On very first load, if current month has 0 orders, jump to the month of the first dated order
-      if (!state.didInitialMonthPick && state.orders.length > 0) {
+      // Default to current real-world month so monthly metrics auto-reset each new month
+      // (User can tap any previous/future month pill or ◀ ▶ anytime)
+      if (!state.didInitialMonthPick) {
         state.didInitialMonthPick = true;
-        const ymPrefix = `${state.viewYear}-${String(state.viewMonth + 1).padStart(
-          2,
-          "0"
-        )}`;
-        const hasInCurrentMonth = state.orders.some((o) =>
-          o.dateISO.startsWith(ymPrefix)
-        );
-        if (!hasInCurrentMonth) {
-          const dated = state.orders.find((o) => /^\d{4}-\d{2}-\d{2}$/.test(o.dateISO));
-          if (dated) {
-            const parts = dated.dateISO.split("-");
-            state.viewYear = parseInt(parts[0], 10);
-            state.viewMonth = parseInt(parts[1], 10) - 1;
-          }
-        }
+        const today = new Date();
+        state.viewYear = today.getFullYear();
+        state.viewMonth = today.getMonth();
       }
 
       const nowStr = new Date().toLocaleTimeString("th-TH", {
@@ -740,6 +742,11 @@
           return false;
         if (state.payFilter === "paid" && o.paymentStatus !== PAY_PAID)
           return false;
+        if (
+          state.payFilter === "outstanding" &&
+          o.paymentStatus === PAY_PAID
+        )
+          return false;
 
         if (!q) return true;
         const haystack = [
@@ -773,23 +780,109 @@
   // =========================================================================
 
   function renderAll() {
+    renderAllTimeOverview();
     renderMonthlySummary();
+    renderMonthPills();
     renderCalendar();
     renderFilterControls();
     renderOrdersGrid();
   }
 
+  function renderAllTimeOverview() {
+    let totalOrders = state.orders.length;
+    let totalBouquets = 0;
+    let pendingCount = 0;
+    let totalMoney = 0;
+    let paidMoney = 0;
+
+    for (const o of state.orders) {
+      totalBouquets += o.bouquetCount || 1;
+      if (!isWorkDone(o.workStatus)) pendingCount++;
+      totalMoney += Number(o.totalAmount) || 0;
+      paidMoney += Math.min(
+        Number(o.paidAmount) || 0,
+        Number(o.totalAmount) || Number(o.paidAmount) || 0
+      );
+    }
+
+    const remaining = Math.max(0, totalMoney - paidMoney);
+
+    el.allOrdersCount.textContent = `${totalOrders.toLocaleString("th-TH")} ออเดอร์`;
+    el.allBouquetsCount.textContent = `รวม ${totalBouquets.toLocaleString("th-TH")} ช่อ`;
+    el.allRevPaid.textContent = formatMoney(paidMoney);
+    el.allRevTotal.textContent = `จากยอดรวม ${formatMoney(totalMoney)}`;
+    el.allPendingCount.textContent = `${pendingCount.toLocaleString("th-TH")} งาน`;
+    el.allRevRemaining.textContent = formatMoney(remaining);
+  }
+
+  function renderMonthPills() {
+    const today = new Date();
+    const curYm = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}`;
+    const activeYm = `${state.viewYear}-${String(state.viewMonth + 1).padStart(
+      2,
+      "0"
+    )}`;
+
+    // Collect all months present in orders + current month + viewed month
+    const countsByYm = {};
+    countsByYm[curYm] = 0;
+    countsByYm[activeYm] = 0;
+
+    for (const o of state.orders) {
+      if (o.dateISO && /^\d{4}-\d{2}/.test(o.dateISO)) {
+        const ym = o.dateISO.slice(0, 7);
+        countsByYm[ym] = (countsByYm[ym] || 0) + 1;
+      }
+    }
+
+    const sortedYms = Object.keys(countsByYm).sort();
+    el.monthPillsBar.innerHTML = sortedYms
+      .map((ym) => {
+        const [yStr, mStr] = ym.split("-");
+        const y = parseInt(yStr, 10);
+        const m = parseInt(mStr, 10) - 1;
+        const thaiShortY = String(y + 543).slice(-2);
+        const count = countsByYm[ym] || 0;
+        const isSelected = state.scopeMode === "month" && ym === activeYm;
+        const isCurrent = ym === curYm;
+
+        const cls = isSelected
+          ? "shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold bg-blush-400 text-white shadow-sm transition"
+          : "shrink-0 rounded-full px-3 py-1 text-[11px] font-medium bg-warm text-ink-muted border border-blush-200/50 hover:bg-blush-50 hover:text-ink transition";
+
+        return `
+          <button type="button" data-pick-ym="${ym}" class="${cls}">
+            ${THAI_MONTHS_SHORT[m]} ${thaiShortY}${isCurrent ? " •" : ""} (${count})
+          </button>
+        `;
+      })
+      .join("");
+  }
+
   function renderMonthlySummary() {
+    const today = new Date();
+    const isCurrentMonth =
+      state.scopeMode === "month" &&
+      state.viewYear === today.getFullYear() &&
+      state.viewMonth === today.getMonth();
+
     const thaiYear = state.viewYear + 543;
     el.monthLabel.textContent =
       state.scopeMode === "all"
         ? "ออเดอร์ทั้งหมด"
         : `${THAI_MONTHS[state.viewMonth]} ${thaiYear}`;
 
+    el.badgeThisMonth.classList.toggle("hidden", !isCurrentMonth);
+
     el.monthScopeHint.textContent =
       state.scopeMode === "all"
-        ? "รวมทุกเดือนใน Google Sheet"
-        : "สรุปยอดประจำเดือนที่เลือก";
+        ? "กำลังดูรวมทุกเดือนใน Google Sheet"
+        : isCurrentMonth
+        ? "ยอดประจำเดือนนี้ (รีเซ็ตอัตโนมัติทุกเดือน)"
+        : "กำลังดูข้อมูลย้อนหลัง / ล่วงหน้าของเดือนที่เลือก";
 
     el.btnToggleScope.textContent =
       state.scopeMode === "all" ? "ดูรายเดือน" : "ดูทั้งหมด";
@@ -1713,6 +1806,52 @@
         state.viewMonth++;
       }
       renderAll();
+    });
+
+    el.btnJumpThisMonth.addEventListener("click", () => {
+      const today = new Date();
+      state.scopeMode = "month";
+      state.viewYear = today.getFullYear();
+      state.viewMonth = today.getMonth();
+      state.selectedDate = null;
+      renderAll();
+    });
+
+    el.monthPillsBar.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pick-ym]");
+      if (!btn) return;
+      const [yStr, mStr] = btn.dataset.pickYm.split("-");
+      state.scopeMode = "month";
+      state.viewYear = parseInt(yStr, 10);
+      state.viewMonth = parseInt(mStr, 10) - 1;
+      state.selectedDate = null;
+      renderAll();
+    });
+
+    el.btnViewAllOrders.addEventListener("click", () => {
+      state.scopeMode = "all";
+      state.selectedDate = null;
+      state.filter = "all";
+      state.payFilter = "all";
+      renderAll();
+    });
+
+    el.btnAllPending.addEventListener("click", () => {
+      state.scopeMode = "all";
+      state.selectedDate = null;
+      state.filter = "pending";
+      state.payFilter = "all";
+      renderAll();
+      showToast("แสดงงานที่ยังค้างจัดจากทุกเดือน", "info");
+    });
+
+    el.btnAllUnpaid.addEventListener("click", () => {
+      state.scopeMode = "all";
+      state.selectedDate = null;
+      state.filter = "all";
+      state.payFilter = "outstanding";
+      renderAll();
+      showToast("แสดงออเดอร์ที่ยังค้างชำระจากทุกเดือน", "info");
     });
 
     el.btnToggleScope.addEventListener("click", () => {

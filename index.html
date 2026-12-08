@@ -59,7 +59,7 @@
       };
     </script>
 
-    <link rel="stylesheet" href="styles.css?v=3" />
+    <link rel="stylesheet" href="styles.css?v=4" />
   </head>
 
   <body class="antialiased selection:bg-blush-200 selection:text-ink">
@@ -224,11 +224,69 @@
           </button>
         </div>
 
+        <!-- All-Time Shop Overview Bar (ข้อมูลสะสมทั้งหมด ไม่รีเซ็ตตามเดือน) -->
+        <section
+          aria-label="ภาพรวมร้านทั้งหมดสะสมทุกเดือน"
+          class="rounded-3xl bg-white/95 p-4 border border-lavender-100 shadow-sm"
+        >
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2">
+              <span class="flex h-7 w-7 items-center justify-center rounded-xl bg-lavender-100/80 text-sm">🏪</span>
+              <div>
+                <h2 class="text-xs sm:text-sm font-semibold text-ink">
+                  ภาพรวมทั้งหมดของร้าน (สะสมทุกเดือน)
+                </h2>
+              </div>
+            </div>
+            <button
+              id="btn-view-all-orders"
+              type="button"
+              class="rounded-xl bg-lavender-100/70 px-3 py-1 text-[11px] font-medium text-lavender-700 hover:bg-lavender-100 transition"
+            >
+              ดูรายการทั้งหมด
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div class="rounded-2xl bg-warm/80 px-3.5 py-2.5 border border-blush-100">
+              <div class="text-[11px] text-ink-muted">ออเดอร์สะสมทั้งหมด</div>
+              <div id="all-orders-count" class="mt-0.5 text-base sm:text-lg font-bold text-ink">-</div>
+              <div id="all-bouquets-count" class="text-[11px] text-ink-muted">0 ช่อ</div>
+            </div>
+
+            <div class="rounded-2xl bg-mint-100/45 px-3.5 py-2.5 border border-mint-100">
+              <div class="text-[11px] text-mint-700">รายรับสะสมทั้งหมด</div>
+              <div id="all-rev-paid" class="mt-0.5 text-base sm:text-lg font-bold text-mint-700">฿0</div>
+              <div id="all-rev-total" class="text-[11px] text-ink-muted">จากยอดรวม ฿0</div>
+            </div>
+
+            <button
+              id="btn-all-pending"
+              type="button"
+              class="text-left rounded-2xl bg-peach-100/50 px-3.5 py-2.5 border border-peach-100 hover:border-amber-300 transition active:scale-[0.98]"
+            >
+              <div class="text-[11px] text-peach-700">🌷 ค้างจัดทุกเดือน</div>
+              <div id="all-pending-count" class="mt-0.5 text-base sm:text-lg font-bold text-peach-700">-</div>
+              <div class="text-[11px] text-ink-muted">กดเพื่อดูงานค้าง</div>
+            </button>
+
+            <button
+              id="btn-all-unpaid"
+              type="button"
+              class="text-left rounded-2xl bg-rose-50/80 px-3.5 py-2.5 border border-rose-100 hover:border-rose-300 transition active:scale-[0.98]"
+            >
+              <div class="text-[11px] text-rose-700">💳 ค้างชำระสะสม</div>
+              <div id="all-rev-remaining" class="mt-0.5 text-base sm:text-lg font-bold text-rose-600">฿0</div>
+              <div class="text-[11px] text-ink-muted">กดเพื่อดูบิลค้างจ่าย</div>
+            </button>
+          </div>
+        </section>
+
         <!-- Top Grid: Monthly Revenue Summary + iOS Calendar -->
         <section class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <!-- Monthly Revenue & Order Summary Card -->
+          <!-- Monthly Revenue & Order Summary Card (รีเซ็ตตามเดือนอัตโนมัติ + ย้อนดูเดือนก่อนได้) -->
           <div
-            class="lg:col-span-5 rounded-3xl bg-white p-5 border border-blush-200/50 shadow-sm flex flex-col justify-between space-y-4"
+            class="lg:col-span-5 rounded-3xl bg-white p-5 border border-blush-200/50 shadow-sm flex flex-col justify-between space-y-3.5"
           >
             <!-- Month Selector Header -->
             <div class="flex items-center justify-between gap-2">
@@ -242,14 +300,21 @@
                   ‹
                 </button>
                 <div class="px-1">
-                  <h2
-                    id="month-label"
-                    class="text-base sm:text-lg font-semibold text-ink leading-tight"
-                  >
-                    ธันวาคม 2569
-                  </h2>
+                  <div class="flex items-center gap-1.5">
+                    <h2
+                      id="month-label"
+                      class="text-base sm:text-lg font-semibold text-ink leading-tight"
+                    >
+                      ธันวาคม 2569
+                    </h2>
+                    <span
+                      id="badge-this-month"
+                      class="hidden rounded-full bg-blush-100 px-2 py-0.5 text-[10px] font-semibold text-blush-500"
+                      >เดือนนี้</span
+                    >
+                  </div>
                   <p id="month-scope-hint" class="text-[11px] text-ink-muted">
-                    สรุปยอดประจำเดือนที่เลือก
+                    ยอดประจำเดือนนี้ (รีเซ็ตอัตโนมัติทุกเดือน)
                   </p>
                 </div>
                 <button
@@ -262,14 +327,29 @@
                 </button>
               </div>
 
-              <button
-                id="btn-toggle-scope"
-                type="button"
-                class="rounded-xl bg-lavender-100/80 px-3 py-1.5 text-xs font-medium text-lavender-700 hover:bg-lavender-100 transition"
-              >
-                ดูทั้งหมด
-              </button>
+              <div class="flex items-center gap-1.5">
+                <button
+                  id="btn-jump-this-month"
+                  type="button"
+                  class="rounded-xl bg-blush-50 px-2.5 py-1.5 text-xs font-medium text-blush-500 hover:bg-blush-100 transition"
+                >
+                  เดือนนี้
+                </button>
+                <button
+                  id="btn-toggle-scope"
+                  type="button"
+                  class="rounded-xl bg-lavender-100/80 px-2.5 py-1.5 text-xs font-medium text-lavender-700 hover:bg-lavender-100 transition"
+                >
+                  ดูทั้งหมด
+                </button>
+              </div>
             </div>
+
+            <!-- Month History Quick Pills (กดย้อนดูเดือนก่อนๆ / ล่วงหน้าได้ทันที) -->
+            <div
+              id="month-pills-bar"
+              class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+            ></div>
 
             <!-- Revenue Highlight Box -->
             <div
@@ -1154,7 +1234,7 @@
       class="pointer-events-none fixed bottom-24 md:bottom-6 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 flex-col gap-2"
     ></div>
 
-    <script src="config.js?v=3"></script>
-    <script src="app.js?v=3"></script>
+    <script src="config.js?v=4"></script>
+    <script src="app.js?v=4"></script>
   </body>
 </html>
