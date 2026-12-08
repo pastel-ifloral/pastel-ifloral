@@ -180,7 +180,9 @@
     fCustomer: document.getElementById("f-customer"),
     fChannel: document.getElementById("f-channel"),
     fDate: document.getElementById("f-date"),
-    fTime: document.getElementById("f-time"),
+    fTimeHour: document.getElementById("f-time-hour"),
+    fTimeMin: document.getElementById("f-time-min"),
+    btnClearTime: document.getElementById("btn-clear-time"),
     fDeliveryPlace: document.getElementById("f-delivery-place"),
     fDeliveryPlaceLabel: document.getElementById("f-delivery-place-label"),
     fDeliveryStatus: document.getElementById("f-delivery-status"),
@@ -230,11 +232,73 @@
     return toISODate(d);
   }
 
+  function formatNowThaiTimestamp() {
+    const d = new Date();
+    const day = d.getDate();
+    const mo = THAI_MONTHS_SHORT[d.getMonth()];
+    const y = String(d.getFullYear() + 543).slice(-2);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${day} ${mo} ${y} ${hh}:${mm} น.`;
+  }
+
+  function getSelectedFormTime() {
+    const hh = el.fTimeHour.value;
+    if (!hh) return "";
+    const mm = el.fTimeMin.value || "00";
+    return `${hh}:${mm}`;
+  }
+
+  function setSelectedFormTime(timeStr) {
+    const m = String(timeStr || "").match(/(\d{1,2})[:.](\d{2})/);
+    if (!m) {
+      el.fTimeHour.value = "";
+      el.fTimeMin.value = "00";
+      updateQuickTimeChips("");
+      return;
+    }
+    const hh = m[1].padStart(2, "0");
+    const mm = m[2].padStart(2, "0");
+    if (!Array.from(el.fTimeHour.options).some((o) => o.value === hh)) {
+      const opt = document.createElement("option");
+      opt.value = hh;
+      opt.textContent = `${hh} น.`;
+      el.fTimeHour.appendChild(opt);
+    }
+    if (!Array.from(el.fTimeMin.options).some((o) => o.value === mm)) {
+      const opt = document.createElement("option");
+      opt.value = mm;
+      opt.textContent = `${mm} นาที`;
+      el.fTimeMin.appendChild(opt);
+    }
+    el.fTimeHour.value = hh;
+    el.fTimeMin.value = mm;
+    updateQuickTimeChips(`${hh}:${mm}`);
+  }
+
+  function updateQuickTimeChips(activeVal) {
+    document.querySelectorAll(".quick-time-chip").forEach((btn) => {
+      const active = activeVal && btn.dataset.quickTime === activeVal;
+      btn.className = active
+        ? "quick-time-chip shrink-0 whitespace-nowrap rounded-full border-2 border-blush-400 bg-blush-100 px-3 py-1 text-[11px] font-semibold text-blush-500 transition"
+        : "quick-time-chip shrink-0 whitespace-nowrap rounded-full border border-blush-200/80 bg-white px-3 py-1 text-[11px] font-medium text-ink-muted hover:bg-blush-100 hover:text-blush-500 transition";
+    });
+  }
+
   function parseThaiDateToISO(raw) {
     const s = String(raw || "").trim();
     if (!s) return "";
     const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    if (isoMatch) {
+      let y = parseInt(isoMatch[1], 10);
+      // Auto-fix Google Sheets mis-parsing 2-digit Thai Buddhist year 68/69/70 as 1968/1969/1970!
+      if (y >= 1965 && y <= 1985) {
+        y = 2500 + (y - 1900) - 543;
+      } else if (y > 2400) {
+        y = y - 543;
+      }
+      return `${y}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
 
     const monthMap = {
       มค: 1, "ม.ค": 1, มกราคม: 1,
@@ -396,12 +460,10 @@
     const icons = { success: "✓", error: "!", info: "✦" };
 
     const toast = document.createElement("div");
-    toast.className = `toast-enter pointer-events-auto flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium shadow-lg ${
-      colors[type] || colors.info
-    }`;
+    toast.className = `toast-enter pointer-events-auto flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium shadow-lg ${colors[type] || colors.info
+      }`;
     toast.innerHTML = `
-      <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/80 text-xs font-bold">${
-        icons[type] || icons.info
+      <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/80 text-xs font-bold">${icons[type] || icons.info
       }</span>
       <span class="leading-snug">${escapeHtml(message)}</span>
     `;
@@ -498,18 +560,23 @@
         );
         const dateISO = parseThaiDateToISO(r["วันที่รับ"]);
         const workStatus = String(r["สถานะงาน"] || STATUS_PENDING).trim() || STATUS_PENDING;
-        const deliveryMethod = String(r["เวลา/วิธีจัดส่ง"] || "").trim();
-        const deliveryInfo = parseDeliveryInfo(deliveryMethod);
+        const deliveryColRaw = String(
+          r["วิธีจัดส่ง/สถานที่"] || r["เวลา/วิธีจัดส่ง"] || ""
+        ).trim();
+        const deliveryInfo = parseDeliveryInfo(deliveryColRaw);
+        const separateTime = String(r["เวลา"] || "").trim();
+        const finalTime = separateTime || deliveryInfo.time;
+        const updatedAt = String(r["อัปเดตล่าสุด"] || "").trim();
 
         return {
           rowIndex: Number(r.rowIndex),
           orderId: String(r["รหัสออเดอร์"] || "").trim() || `#${r.rowIndex - 1}`,
           dateISO,
           dateRaw: String(r["วันที่รับ"] || "").trim(),
-          deliveryMethod,
+          deliveryMethod: deliveryColRaw,
           deliveryType: deliveryInfo.type,
           deliveryPlace: deliveryInfo.place,
-          deliveryTime: deliveryInfo.time,
+          deliveryTime: finalTime,
           deliveryStatus: deliveryInfo.status,
           customerName: String(r["ชื่อลูกค้า"] || "").trim() || "ไม่ระบุชื่อ",
           contactChannel: String(r["ช่องทางติดต่อ"] || "").trim(),
@@ -520,6 +587,7 @@
           paymentStatus,
           workStatus,
           note: String(r["หมายเหตุ"] || "").trim(),
+          updatedAt,
           raw: r,
         };
       });
@@ -549,6 +617,10 @@
           (statusCol ? String(r[statusCol] || "").trim() : "") || STATUS_PENDING;
         const deliveryMethod = String(r["จัดส่ง/รับเอง เวลา"] || "").trim();
         const deliveryInfo = parseDeliveryInfo(deliveryMethod);
+        const parsedBouquets = detail.includes("• [")
+          ? parseBouquetLines(detail)
+          : [{ size, detail, card }];
+        const updatedAt = String(r["อัปเดตล่าสุด"] || "").trim();
 
         current = {
           rowIndex: Number(r.rowIndex),
@@ -564,20 +636,25 @@
           deliveryStatus: deliveryInfo.status,
           customerName: name || "ไม่ระบุชื่อ",
           contactChannel: String(r["ช่องทางติดต่อ"] || "").trim(),
-          bouquets: [{ size, detail, card }],
-          bouquetCount: 1,
+          bouquets: parsedBouquets,
+          bouquetCount: parsedBouquets.length,
           totalAmount: pay.total,
           paidAmount: pay.paid,
           paymentStatus: pay.status,
           workStatus,
           note: "",
+          updatedAt,
           raw: r,
         };
         grouped.push(current);
       } else {
-        // Continuation row -> attach as another bouquet on the same order!
-        current.bouquets.push({ size, detail, card });
-        current.bouquetCount = current.bouquets.length;
+        const alreadyHas = current.bouquets.some(
+          (b) => b.detail && detail && b.detail.includes(detail.slice(0, 18))
+        );
+        if (!alreadyHas) {
+          current.bouquets.push({ size, detail, card });
+          current.bouquetCount = current.bouquets.length;
+        }
       }
     }
 
@@ -630,7 +707,7 @@
     try {
       const saved = localStorage.getItem(DEMO_STORAGE_KEY);
       if (saved) return JSON.parse(saved);
-    } catch (_) {}
+    } catch (_) { }
     const rows = createDemoRows();
     localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(rows));
     return rows;
@@ -639,7 +716,7 @@
   function saveDemoRows(rows) {
     try {
       localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(rows));
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // =========================================================================
@@ -767,8 +844,8 @@
       el.syncBadgeText.textContent = isDemoMode
         ? "โหมดทดลอง"
         : state.isCleanSchema
-        ? "Google Sheet (จัดระเบียบแล้ว)"
-        : "เชื่อมต่อ Google Sheet แล้ว";
+          ? "Google Sheet (จัดระเบียบแล้ว)"
+          : "เชื่อมต่อ Google Sheet แล้ว";
 
       renderAll();
 
@@ -973,8 +1050,8 @@
       state.scopeMode === "all"
         ? "กำลังดูรวมทุกเดือนใน Google Sheet"
         : isCurrentMonth
-        ? "ยอดประจำเดือนนี้ (รีเซ็ตอัตโนมัติทุกเดือน)"
-        : "กำลังดูข้อมูลย้อนหลัง / ล่วงหน้าของเดือนที่เลือก";
+          ? "ยอดประจำเดือนนี้ (รีเซ็ตอัตโนมัติทุกเดือน)"
+          : "กำลังดูข้อมูลย้อนหลัง / ล่วงหน้าของเดือนที่เลือก";
 
     el.btnToggleScope.textContent =
       state.scopeMode === "all" ? "ดูรายเดือน" : "ดูทั้งหมด";
@@ -1193,28 +1270,24 @@
         (b, idx) => `
         <div class="rounded-xl bg-warm/90 px-3 py-2 text-xs sm:text-sm text-ink/90 leading-relaxed">
           <div class="flex items-center gap-1.5 flex-wrap">
-            ${
-              o.bouquets.length > 1
-                ? `<span class="text-[11px] font-semibold text-blush-500">ช่อ ${
-                    idx + 1
-                  }</span>`
-                : ""
-            }
-            ${
+            ${o.bouquets.length > 1
+            ? `<span class="text-[11px] font-semibold text-blush-500">ช่อ ${idx + 1
+            }</span>`
+            : ""
+          }
+            ${b.size
+            ? `<span class="rounded-lg bg-blush-100 px-2 py-0.5 text-[11px] font-semibold text-blush-500">${escapeHtml(
               b.size
-                ? `<span class="rounded-lg bg-blush-100 px-2 py-0.5 text-[11px] font-semibold text-blush-500">${escapeHtml(
-                    b.size
-                  )}</span>`
-                : ""
-            }
+            )}</span>`
+            : ""
+          }
           </div>
           <p class="mt-0.5 line-clamp-2">${escapeHtml(b.detail || "-")}</p>
-          ${
-            b.card
-              ? `<p class="mt-0.5 text-[11px] text-ink-muted">💌 การ์ด: ${escapeHtml(
-                  b.card
-                )}</p>`
-              : ""
+          ${b.card
+            ? `<p class="mt-0.5 text-[11px] text-ink-muted">💌 การ์ด: ${escapeHtml(
+              b.card
+            )}</p>`
+            : ""
           }
         </div>
       `
@@ -1223,9 +1296,8 @@
 
     const extraBouquetsNote =
       o.bouquets.length > 3
-        ? `<p class="text-xs text-blush-500 font-medium">+ อีก ${
-            o.bouquets.length - 3
-          } ช่อ (กดดูรายละเอียด)</p>`
+        ? `<p class="text-xs text-blush-500 font-medium">+ อีก ${o.bouquets.length - 3
+        } ช่อ (กดดูรายละเอียด)</p>`
         : "";
 
     const toggleBtnClass = done
@@ -1263,16 +1335,15 @@
               </button>
             </div>
             <div class="flex items-center gap-1.5 text-[11px]">
-              ${
-                o.contactChannel
-                  ? `<span class="rounded-full bg-lavender-100/80 px-2 py-0.5 font-medium text-lavender-700">${escapeHtml(
-                      o.contactChannel
-                    )}</span>`
-                  : ""
-              }
+              ${o.contactChannel
+        ? `<span class="rounded-full bg-lavender-100/80 px-2 py-0.5 font-medium text-lavender-700">${escapeHtml(
+          o.contactChannel
+        )}</span>`
+        : ""
+      }
               <span class="font-medium text-ink-muted">${escapeHtml(
-                o.orderId
-              )}</span>
+        o.orderId
+      )}</span>
             </div>
           </div>
 
@@ -1286,21 +1357,40 @@
             </span>
           </div>
 
-          <!-- Date & Delivery -->
+          <!-- Date & Time & Delivery (Separated cleanly) -->
           ${
-            displayDate || deliverySummary
+            displayDate || o.deliveryTime || deliverySummary
               ? `
-              <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+              <div class="mt-2 space-y-1 text-xs text-ink-muted">
                 ${
-                  displayDate
-                    ? `<span class="font-medium text-ink">📅 ${escapeHtml(
-                        displayDate
-                      )}</span>`
+                  displayDate || o.deliveryTime
+                    ? `<div class="flex items-center gap-2 flex-wrap">
+                        ${
+                          displayDate
+                            ? `<span class="whitespace-nowrap font-medium text-ink">📅 ${escapeHtml(
+                                displayDate
+                              )}</span>`
+                            : ""
+                        }
+                        ${
+                          o.deliveryTime
+                            ? `<span class="whitespace-nowrap rounded-lg bg-blush-50 px-2 py-0.5 font-medium text-blush-500">⏰ ${escapeHtml(
+                                o.deliveryTime
+                              )} น.</span>`
+                            : ""
+                        }
+                      </div>`
                     : ""
                 }
                 ${
-                  deliverySummary
-                    ? `<span>🚚 ${escapeHtml(deliverySummary)}</span>`
+                  o.deliveryType || o.deliveryPlace
+                    ? `<div class="break-words leading-snug">🚚 <span class="font-medium text-ink">${escapeHtml(
+                        o.deliveryType || ""
+                      )}</span>${
+                        o.deliveryPlace
+                          ? ` • ${escapeHtml(o.deliveryPlace)}`
+                          : ""
+                      }</div>`
                     : ""
                 }
               </div>
@@ -1315,23 +1405,29 @@
           </div>
 
           <!-- Payment Numbers Summary -->
-          <div class="mt-3 flex items-center justify-between rounded-xl bg-blush-50/50 px-3 py-2 text-xs">
-            <span class="text-ink-muted">
+          <div class="mt-3 flex items-center justify-between gap-2 rounded-xl bg-blush-50/50 px-3 py-2 text-xs flex-wrap">
+            <span class="text-ink-muted whitespace-nowrap">
               ยอด <strong class="text-ink">${formatMoney(o.totalAmount)}</strong>
               • จ่ายแล้ว <strong class="text-mint-700">${formatMoney(
-                o.paidAmount
-              )}</strong>
+        o.paidAmount
+      )}</strong>
             </span>
-            ${
-              remaining > 0
-                ? `<span class="font-semibold text-rose-600">ค้าง ${formatMoney(
-                    remaining
-                  )}</span>`
-                : o.totalAmount > 0
-                ? `<span class="font-semibold text-mint-700">ครบแล้ว ✓</span>`
-                : ""
-            }
+            ${remaining > 0
+        ? `<span class="whitespace-nowrap font-semibold text-rose-600">ค้าง ${formatMoney(
+          remaining
+        )}</span>`
+        : o.totalAmount > 0
+          ? `<span class="whitespace-nowrap font-semibold text-mint-700">ครบแล้ว ✓</span>`
+          : ""
+      }
           </div>
+          ${
+            o.updatedAt
+              ? `<p class="mt-2 text-[11px] text-ink-muted/80">🕒 อัปเดตช่อล่าสุด: ${escapeHtml(
+                  o.updatedAt
+                )}</p>`
+              : ""
+          }
         </div>
 
         <!-- Card Actions -->
@@ -1395,9 +1491,8 @@
     const done = isWorkDone(o.workStatus);
     const remaining = Math.max(0, (o.totalAmount || 0) - (o.paidAmount || 0));
 
-    el.detailStatusBadge.className = `inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${
-      done ? "badge-done" : "badge-pending"
-    }`;
+    el.detailStatusBadge.className = `inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${done ? "badge-done" : "badge-pending"
+      }`;
     el.detailStatusBadge.textContent = o.workStatus;
 
     el.detailPayBadge.className = `inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${getPayBadgeClass(
@@ -1419,26 +1514,23 @@
         (b, idx) => `
         <div class="rounded-2xl bg-blush-50/70 p-3.5 border border-blush-200/50">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-semibold text-blush-500">💐 ช่อที่ ${
-              idx + 1
-            }</span>
-            ${
+            <span class="text-xs font-semibold text-blush-500">💐 ช่อที่ ${idx + 1
+          }</span>
+            ${b.size
+            ? `<span class="rounded-lg bg-white px-2.5 py-0.5 text-xs font-semibold text-ink">${escapeHtml(
               b.size
-                ? `<span class="rounded-lg bg-white px-2.5 py-0.5 text-xs font-semibold text-ink">${escapeHtml(
-                    b.size
-                  )}</span>`
-                : ""
-            }
+            )}</span>`
+            : ""
+          }
           </div>
           <p class="mt-1.5 text-sm text-ink leading-relaxed">${escapeHtml(
             b.detail || "-"
           )}</p>
-          ${
-            b.card
-              ? `<p class="mt-1 text-xs text-ink-muted">💌 การ์ด: <span class="text-ink">${escapeHtml(
-                  b.card
-                )}</span></p>`
-              : ""
+          ${b.card
+            ? `<p class="mt-1 text-xs text-ink-muted">💌 การ์ด: <span class="text-ink">${escapeHtml(
+              b.card
+            )}</span></p>`
+            : ""
           }
         </div>
       `
@@ -1450,14 +1542,14 @@
         <div class="rounded-2xl bg-warm/80 px-3.5 py-2.5">
           <div class="text-[11px] text-ink-muted">วันที่รับ</div>
           <div class="mt-0.5 text-sm font-medium text-ink">${escapeHtml(
-            o.dateISO ? formatThaiDateLong(o.dateISO) : o.dateRaw || "-"
-          )}</div>
+      o.dateISO ? formatThaiDateLong(o.dateISO) : o.dateRaw || "-"
+    )}</div>
         </div>
         <div class="rounded-2xl bg-warm/80 px-3.5 py-2.5">
           <div class="text-[11px] text-ink-muted">ช่องทางติดต่อ</div>
           <div class="mt-0.5 text-sm font-medium text-ink">${escapeHtml(
-            o.contactChannel || "-"
-          )}</div>
+      o.contactChannel || "-"
+    )}</div>
         </div>
       </div>
 
@@ -1476,9 +1568,8 @@
       </div>
 
       <div class="space-y-2">
-        <div class="text-xs font-semibold text-ink">รายการช่อดอกไม้ (${
-          o.bouquets.length
-        } ช่อ)</div>
+        <div class="text-xs font-semibold text-ink">รายการช่อดอกไม้ (${o.bouquets.length
+      } ช่อ)</div>
         ${bouquetsDetailHtml}
       </div>
 
@@ -1493,17 +1584,22 @@
         </div>
         <div class="flex justify-between border-t border-blush-200/50 pt-1.5">
           <span class="text-ink-muted">คงเหลือค้างชำระ</span>
-          <strong class="${
-            remaining > 0 ? "text-rose-600" : "text-mint-700"
-          }">${formatMoney(remaining)}</strong>
+          <strong class="${remaining > 0 ? "text-rose-600" : "text-mint-700"
+      }">${formatMoney(remaining)}</strong>
         </div>
       </div>
 
+      ${o.note
+        ? `<div class="rounded-2xl bg-warm/80 px-3.5 py-2.5"><div class="text-[11px] text-ink-muted">หมายเหตุ</div><div class="mt-0.5 text-sm text-ink break-words">${escapeHtml(
+          o.note
+        )}</div></div>`
+        : ""
+      }
       ${
-        o.note
-          ? `<div class="rounded-2xl bg-warm/80 px-3.5 py-2.5"><div class="text-[11px] text-ink-muted">หมายเหตุ</div><div class="mt-0.5 text-sm text-ink">${escapeHtml(
-              o.note
-            )}</div></div>`
+        o.updatedAt
+          ? `<div class="rounded-2xl bg-blush-50/50 px-3.5 py-2 text-xs text-ink-muted">🕒 อัปเดตช่อล่าสุด: <strong class="text-ink">${escapeHtml(
+              o.updatedAt
+            )}</strong></div>`
           : ""
       }
     `;
@@ -1582,8 +1678,8 @@
           val === PAY_PAID
             ? "bg-mint-100 border-emerald-400 text-mint-700 font-semibold"
             : val === PAY_PARTIAL
-            ? "bg-amber-100 border-amber-400 text-amber-800 font-semibold"
-            : "bg-rose-100 border-rose-400 text-rose-800 font-semibold";
+              ? "bg-amber-100 border-amber-400 text-amber-800 font-semibold"
+              : "bg-rose-100 border-rose-400 text-rose-800 font-semibold";
         btn.className = `quick-pay-btn touch-target rounded-2xl border-2 px-2 py-2.5 text-xs transition ${activeStyle}`;
       } else {
         btn.className =
@@ -1667,7 +1763,7 @@
       }
       el.fChannel.value = ch;
       el.fDate.value = orderToEdit.dateISO || "";
-      el.fTime.value = orderToEdit.deliveryTime || "";
+      setSelectedFormTime(orderToEdit.deliveryTime || "");
       state.formDeliveryType = orderToEdit.deliveryType || "จัดส่งเอง";
       el.fDeliveryPlace.value = orderToEdit.deliveryPlace || "";
       el.fDeliveryStatus.value = orderToEdit.deliveryStatus || "รอส่ง";
@@ -1683,7 +1779,7 @@
       el.fCustomer.value = "";
       el.fChannel.value = "Line ร้าน";
       el.fDate.value = state.selectedDate || getOffsetISO(0);
-      el.fTime.value = "";
+      setSelectedFormTime("");
       state.formDeliveryType = "จัดส่งเอง";
       el.fDeliveryPlace.value = "";
       el.fDeliveryStatus.value = "รอส่ง";
@@ -1744,14 +1840,12 @@
         (b, idx) => `
         <div class="rounded-2xl bg-warm/80 p-3.5 border border-blush-200/60 space-y-2.5" data-bouquet-idx="${idx}">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-blush-500">💐 ช่อที่ ${
-              idx + 1
-            }</span>
-            ${
-              state.formBouquets.length > 1
-                ? `<button type="button" data-remove-bouquet="${idx}" class="rounded-lg bg-white px-2 py-1 text-[11px] text-rose-500 border border-rose-200 hover:bg-rose-50">ลบช่อนี้</button>`
-                : ""
-            }
+            <span class="text-xs font-semibold text-blush-500">💐 ช่อที่ ${idx + 1
+          }</span>
+            ${state.formBouquets.length > 1
+            ? `<button type="button" data-remove-bouquet="${idx}" class="rounded-lg bg-white px-2 py-1 text-[11px] text-rose-500 border border-rose-200 hover:bg-rose-50">ลบช่อนี้</button>`
+            : ""
+          }
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
@@ -1800,8 +1894,8 @@
           val === PAY_PAID
             ? "bg-mint-100 border-emerald-400 text-mint-700 font-semibold"
             : val === PAY_PARTIAL
-            ? "bg-amber-100 border-amber-400 text-amber-800 font-semibold"
-            : "bg-rose-100 border-rose-400 text-rose-800 font-semibold";
+              ? "bg-amber-100 border-amber-400 text-amber-800 font-semibold"
+              : "bg-rose-100 border-rose-400 text-rose-800 font-semibold";
         btn.className = `form-pay-btn touch-target rounded-xl border-2 px-2 py-2 text-xs transition ${style}`;
       } else {
         btn.className =
@@ -1845,18 +1939,25 @@
     const paid = Number(el.fPaid.value) || 0;
     const payStatus = computePayStatus(total, paid, state.formPayStatus);
     const dateISO = el.fDate.value.trim();
+    const selectedTime = getSelectedFormTime();
+    const nowTimestamp = formatNowThaiTimestamp();
     const deliverySerialized = serializeDeliveryInfo({
       type: state.formDeliveryType,
       place: el.fDeliveryPlace.value.trim(),
-      time: el.fTime.value.trim(),
+      time: selectedTime,
       status: el.fDeliveryStatus.value,
     });
 
     let payloadData = {};
     if (state.isCleanSchema) {
+      const deliveryColKey = state.headers.includes("วิธีจัดส่ง/สถานที่")
+        ? "วิธีจัดส่ง/สถานที่"
+        : "เวลา/วิธีจัดส่ง";
+
       payloadData = {
         "วันที่รับ": dateISO,
-        "เวลา/วิธีจัดส่ง": deliverySerialized,
+        "เวลา": selectedTime,
+        [deliveryColKey]: deliverySerialized,
         "ชื่อลูกค้า": customerName,
         "ช่องทางติดต่อ": el.fChannel.value.trim(),
         "จำนวนช่อ": bouquetsToSave.length,
@@ -1866,6 +1967,7 @@
         "สถานะการจ่ายเงิน": payStatus,
         "สถานะงาน": el.fStatus.value,
         "หมายเหตุ": el.fNote.value.trim(),
+        "อัปเดตล่าสุด": nowTimestamp,
       };
     } else {
       const first = bouquetsToSave[0];
@@ -1877,8 +1979,8 @@
         payStatus === PAY_PAID
           ? `ยอด ${total} จ่ายครบแล้ว ${paid}`
           : payStatus === PAY_PARTIAL
-          ? `ยอด ${total} จ่ายแล้ว ${paid}`
-          : `ยอด ${total} ยังไม่จ่าย`;
+            ? `ยอด ${total} จ่ายแล้ว ${paid}`
+            : `ยอด ${total} ยังไม่จ่าย`;
 
       payloadData = {
         "ชื่อลูกค้า": customerName,
@@ -1889,10 +1991,11 @@
             : `${bouquetsToSave.length} ช่อ`,
         "ออเดอร์ (ลักษณะคำสั่งซื้อ)": combinedDetails,
         "การ์ด": first.card || "",
-        "วันที่รับ": dateISO ? formatThaiDateDisplay(dateISO) : "",
+        "วันที่รับ": dateISO,
         "จัดส่ง/รับเอง เวลา": deliverySerialized,
         "ชำระเงิน": payText,
         "สถานะ": el.fStatus.value,
+        "อัปเดตล่าสุด": nowTimestamp,
       };
     }
 
@@ -1983,7 +2086,9 @@
       status: nextDelStatus,
     });
     const delCol = state.isCleanSchema
-      ? "เวลา/วิธีจัดส่ง"
+      ? state.headers.includes("วิธีจัดส่ง/สถานที่")
+        ? "วิธีจัดส่ง/สถานที่"
+        : "เวลา/วิธีจัดส่ง"
       : "จัดส่ง/รับเอง เวลา";
 
     state.togglingDeliveryRow = order.rowIndex;
@@ -1991,10 +2096,11 @@
     if (state.activeDetailRow === order.rowIndex) renderDetailContent(order);
 
     try {
+      const nowTimestamp = formatNowThaiTimestamp();
       await apiPost({
         action: "updateOrder",
         rowIndex: order.rowIndex,
-        data: { [delCol]: updatedDeliveryStr },
+        data: { [delCol]: updatedDeliveryStr, "อัปเดตล่าสุด": nowTimestamp },
       });
 
       order.deliveryStatus = nextDelStatus;
@@ -2297,6 +2403,20 @@
     document.querySelectorAll("[data-quick-date]").forEach((btn) => {
       btn.addEventListener("click", () => {
         el.fDate.value = getOffsetISO(Number(btn.dataset.quickDate));
+      });
+    });
+    el.fTimeHour.addEventListener("change", () => {
+      updateQuickTimeChips(getSelectedFormTime());
+    });
+    el.fTimeMin.addEventListener("change", () => {
+      updateQuickTimeChips(getSelectedFormTime());
+    });
+    el.btnClearTime.addEventListener("click", () => {
+      setSelectedFormTime("");
+    });
+    document.querySelectorAll(".quick-time-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setSelectedFormTime(btn.dataset.quickTime);
       });
     });
     document.querySelectorAll(".form-delivery-btn").forEach((btn) => {
