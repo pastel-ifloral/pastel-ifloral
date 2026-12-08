@@ -5,11 +5,11 @@
 window.APP_CONFIG = {
   // 1. วาง URL ของ Google Apps Script Web App ที่ได้จากการ Deploy (ลงท้ายด้วย /exec)
   // หากเว้นว่างไว้ ("") ระบบจะทำงานใน "โหมดทดลองใช้งาน (Demo Mode)"
-  API_URL: "",
+  API_URL: "https://script.google.com/macros/s/AKfycbzzMP1Y9I29kjvayInnqQdOJR6joXZTgGz0U5NDeJ8dW35lbHGXilef_GCpoiEjiMB63g/exec",
 
   // 2. รหัสผ่าน / PIN อย่างง่ายสำหรับเข้าใช้งานหน้าเว็บ (เว้นว่าง "" หากไม่ต้องการล็อกรหัสผ่าน)
   // ตัวอย่าง: "1234"
-  PIN_CODE: "",
+  PIN_CODE: "254709",
 
   // 3. ชื่อร้านและข้อความหัวเว็บ
   SHOP_NAME: "Pastel.ifloral",
