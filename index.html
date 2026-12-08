@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#FFFDF9" />
+    <title>Pastel.ifloral — ระบบจัดการออเดอร์ร้านดอกไม้</title>
+
+    <!-- Google Fonts: Prompt -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ["Prompt", "sans-serif"],
+            },
+            colors: {
+              cream: "#FFFDF9",
+              warm: "#FAF7F5",
+              blush: {
+                50: "#FFF5F8",
+                100: "#FDE8EF",
+                200: "#F8C8DC",
+                300: "#F4A2B8",
+                400: "#E87A9A",
+                500: "#D96B8A",
+              },
+              mint: {
+                100: "#D8F3DC",
+                700: "#2D6A4F",
+              },
+              peach: {
+                100: "#FDE4CF",
+                700: "#9C4221",
+              },
+              lavender: {
+                100: "#E2D1F9",
+                700: "#5B3B8C",
+              },
+              ink: {
+                DEFAULT: "#3D2C2E",
+                muted: "#7F6A6D",
+              },
+            },
+          },
+        },
+      };
+    </script>
+
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+
+  <body class="antialiased selection:bg-blush-200 selection:text-ink">
+    <!-- PIN Lock Screen (แสดงเฉพาะเมื่อตั้งค่า PIN_CODE ใน config.js) -->
+    <div
+      id="pin-overlay"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-cream/95 backdrop-blur-md p-6"
+    >
+      <div
+        class="w-full max-w-sm rounded-3xl bg-white p-7 shadow-xl border border-blush-200/60 text-center"
+      >
+        <div
+          class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-blush-100 text-3xl"
+        >
+          🌸
+        </div>
+        <h2 class="text-xl font-semibold text-ink">เข้าสู่ระบบจัดการออเดอร์</h2>
+        <p class="mt-1 text-sm text-ink-muted">กรุณากรอกรหัส PIN เพื่อใช้งาน</p>
+
+        <form id="pin-form" class="mt-6 space-y-4">
+          <input
+            id="pin-input"
+            type="password"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="กรอกรหัส PIN"
+            class="w-full rounded-2xl border border-blush-200 bg-warm px-4 py-3.5 text-center text-lg tracking-widest text-ink focus:border-blush-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blush-200"
+          />
+          <p id="pin-error" class="hidden text-sm text-rose-500">
+            รหัส PIN ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง
+          </p>
+          <button
+            type="submit"
+            class="touch-target w-full rounded-2xl bg-blush-300 px-5 py-3.5 font-medium text-white shadow-sm hover:bg-blush-400 active:scale-[0.99] transition"
+          >
+            ปลดล็อก
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Main App Container -->
+    <div class="min-h-screen pb-28 md:pb-12">
+      <!-- Sticky Pastel Header -->
+      <header
+        class="sticky top-0 z-30 border-b border-blush-200/40 bg-cream/85 backdrop-blur-md"
+      >
+        <div
+          class="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6"
+        >
+          <div class="flex items-center gap-3 min-w-0">
+            <div
+              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blush-200 to-lavender-100 text-2xl shadow-sm"
+              aria-hidden="true"
+            >
+              💐
+            </div>
+            <div class="min-w-0">
+              <h1
+                id="shop-name"
+                class="truncate text-lg font-semibold text-ink sm:text-xl"
+              >
+                Pastel.ifloral
+              </h1>
+              <div class="flex items-center gap-2 text-xs text-ink-muted">
+                <span id="shop-subtitle" class="truncate"
+                  >ระบบจัดการออเดอร์ร้านดอกไม้</span
+                >
+                <span
+                  id="sync-badge"
+                  class="hidden sm:inline-flex items-center gap-1 rounded-full bg-lavender-100/70 px-2 py-0.5 text-[11px] font-medium text-lavender-700"
+                >
+                  <span
+                    class="h-1.5 w-1.5 rounded-full bg-lavender-700"
+                  ></span>
+                  <span id="sync-badge-text">พร้อมใช้งาน</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <!-- Refresh Button -->
+            <button
+              id="btn-refresh"
+              type="button"
+              title="รีเฟรชข้อมูลล่าสุด"
+              class="touch-target inline-flex items-center justify-center gap-1.5 rounded-2xl border border-blush-200/80 bg-white px-3.5 py-2.5 text-sm font-medium text-ink shadow-sm hover:bg-blush-50 active:scale-95 transition"
+            >
+              <svg
+                id="refresh-icon"
+                class="h-5 w-5 text-blush-500 transition-transform"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                />
+              </svg>
+              <span class="hidden sm:inline">รีเฟรช</span>
+            </button>
+
+            <!-- Desktop Add Order Button -->
+            <button
+              id="btn-add-desktop"
+              type="button"
+              class="touch-target hidden md:inline-flex items-center gap-2 rounded-2xl bg-blush-300 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-blush-400 active:scale-95 transition"
+            >
+              <svg
+                class="h-5 w-5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="2.4"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M12 4v16m8-8H4"
+                />
+              </svg>
+              <span>เพิ่มออเดอร์</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Content -->
+      <main class="mx-auto max-w-6xl px-4 pt-5 sm:px-6 space-y-5">
+        <!-- Demo Mode Banner (ซ่อนอัตโนมัติเมื่อใส่ API_URL ใน config.js) -->
+        <div
+          id="demo-banner"
+          class="hidden rounded-2xl border border-lavender-100 bg-lavender-100/45 px-4 py-3 text-sm text-lavender-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+        >
+          <div class="flex items-start sm:items-center gap-2.5">
+            <span class="text-lg leading-none">✨</span>
+            <p>
+              <strong>โหมดทดลองใช้งาน (Demo Mode):</strong>
+              ข้อมูลถูกเก็บชั่วคราวบนเครื่องนี้ เมื่อพร้อมเชื่อมต่อ Google Sheet
+              ให้นำ URL จาก Apps Script มาวางในไฟล์
+              <code class="rounded bg-white/80 px-1.5 py-0.5 text-xs"
+                >config.js</code
+              >
+            </p>
+          </div>
+          <button
+            id="btn-reset-demo"
+            type="button"
+            class="self-start sm:self-auto shrink-0 rounded-xl bg-white/85 px-3 py-1.5 text-xs font-medium text-lavender-700 hover:bg-white transition"
+          >
+            รีเซ็ตข้อมูลตัวอย่าง
+          </button>
+        </div>
+
+        <!-- Summary Dashboard Cards -->
+        <section
+          aria-label="สรุปจำนวนออเดอร์"
+          class="grid grid-cols-3 gap-2.5 sm:gap-4"
+        >
+          <!-- Total -->
+          <button
+            type="button"
+            data-summary-filter="all"
+            class="summary-card text-left rounded-2xl bg-white p-3.5 sm:p-5 border border-blush-200/40 shadow-sm hover:border-blush-300 transition active:scale-[0.98]"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs sm:text-sm font-medium text-ink-muted"
+                >ทั้งหมด</span
+              >
+              <span
+                class="flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-lavender-100/70 text-sm sm:text-base"
+                >📋</span
+              >
+            </div>
+            <p
+              id="stat-total"
+              class="mt-2 text-2xl sm:text-3xl font-bold text-ink"
+            >
+              -
+            </p>
+            <p class="mt-0.5 hidden sm:block text-xs text-ink-muted">
+              ออเดอร์ทั้งหมดในระบบ
+            </p>
+          </button>
+
+          <!-- Pending -->
+          <button
+            type="button"
+            data-summary-filter="pending"
+            class="summary-card text-left rounded-2xl bg-white p-3.5 sm:p-5 border border-peach-100 shadow-sm hover:border-amber-300 transition active:scale-[0.98]"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs sm:text-sm font-medium text-peach-700"
+                >รอจัด</span
+              >
+              <span
+                class="flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-peach-100 text-sm sm:text-base"
+                >🌷</span
+              >
+            </div>
+            <p
+              id="stat-pending"
+              class="mt-2 text-2xl sm:text-3xl font-bold text-peach-700"
+            >
+              -
+            </p>
+            <p class="mt-0.5 hidden sm:block text-xs text-ink-muted">
+              ยังไม่ทำ / กำลังรอจัด
+            </p>
+          </button>
+
+          <!-- Done -->
+          <button
+            type="button"
+            data-summary-filter="done"
+            class="summary-card text-left rounded-2xl bg-white p-3.5 sm:p-5 border border-mint-100 shadow-sm hover:border-emerald-300 transition active:scale-[0.98]"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs sm:text-sm font-medium text-mint-700"
+                >เสร็จแล้ว</span
+              >
+              <span
+                class="flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-mint-100 text-sm sm:text-base"
+                >✅</span
+              >
+            </div>
+            <p
+              id="stat-done"
+              class="mt-2 text-2xl sm:text-3xl font-bold text-mint-700"
+            >
+              -
+            </p>
+            <p class="mt-0.5 hidden sm:block text-xs text-ink-muted">
+              ทำเสร็จแล้ว / ส่งแล้ว
+            </p>
+          </button>
+        </section>
+
+        <!-- Search & Filter Tabs -->
+        <section
+          aria-label="ค้นหาและตัวกรอง"
+          class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
+        >
+          <!-- Filter Tabs -->
+          <div
+            role="tablist"
+            class="grid grid-cols-3 gap-1.5 rounded-2xl bg-white p-1.5 border border-blush-200/40 shadow-sm md:w-auto md:inline-grid"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-filter="all"
+              class="filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium transition"
+            >
+              ทั้งหมด
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-filter="pending"
+              class="filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium transition"
+            >
+              ยังไม่ทำ
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-filter="done"
+              class="filter-tab touch-target rounded-xl px-4 py-2 text-sm font-medium transition"
+            >
+              ทำแล้ว
+            </button>
+          </div>
+
+          <!-- Search Input -->
+          <div class="relative flex-1 md:max-w-md">
+            <svg
+              class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-muted"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z"
+              />
+            </svg>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="ค้นหาชื่อลูกค้า, ดอกไม้, วันที่ หรือเบอร์โทร..."
+              class="touch-target w-full rounded-2xl border border-blush-200/60 bg-white py-2.5 pl-11 pr-10 text-sm text-ink placeholder:text-ink-muted/70 shadow-sm focus:border-blush-300 focus:outline-none focus:ring-2 focus:ring-blush-200/70 transition"
+            />
+            <button
+              id="btn-clear-search"
+              type="button"
+              aria-label="ล้างคำค้นหา"
+              class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-ink-muted hover:bg-blush-50"
+            >
+              <svg
+                class="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M6 18L18 6M6 6l12 12"
+                />
+              </svg>
+            </button>
+          </div>
+        </section>
+
+        <!-- Result Count Info -->
+        <div class="flex items-center justify-between text-xs text-ink-muted">
+          <span id="result-info">กำลังเตรียมข้อมูล...</span>
+          <span id="last-updated"></span>
+        </div>
+
+        <!-- Loading Skeletons -->
+        <section
+          id="skeleton-grid"
+          class="hidden grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+          aria-hidden="true"
+        >
+          <!-- 6 skeleton cards injected or static -->
+          <div class="rounded-2xl bg-white p-5 border border-blush-100 shadow-sm space-y-3">
+            <div class="flex justify-between">
+              <div class="skeleton h-6 w-24 rounded-full"></div>
+              <div class="skeleton h-5 w-16 rounded-lg"></div>
+            </div>
+            <div class="skeleton h-6 w-2/3 rounded-lg"></div>
+            <div class="skeleton h-4 w-1/2 rounded-lg"></div>
+            <div class="skeleton h-12 w-full rounded-xl"></div>
+            <div class="flex gap-2 pt-1">
+              <div class="skeleton h-11 flex-1 rounded-xl"></div>
+              <div class="skeleton h-11 w-24 rounded-xl"></div>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-white p-5 border border-blush-100 shadow-sm space-y-3">
+            <div class="flex justify-between">
+              <div class="skeleton h-6 w-24 rounded-full"></div>
+              <div class="skeleton h-5 w-16 rounded-lg"></div>
+            </div>
+            <div class="skeleton h-6 w-3/4 rounded-lg"></div>
+            <div class="skeleton h-4 w-1/2 rounded-lg"></div>
+            <div class="skeleton h-12 w-full rounded-xl"></div>
+            <div class="flex gap-2 pt-1">
+              <div class="skeleton h-11 flex-1 rounded-xl"></div>
+              <div class="skeleton h-11 w-24 rounded-xl"></div>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-white p-5 border border-blush-100 shadow-sm space-y-3 hidden md:block">
+            <div class="flex justify-between">
+              <div class="skeleton h-6 w-24 rounded-full"></div>
+              <div class="skeleton h-5 w-16 rounded-lg"></div>
+            </div>
+            <div class="skeleton h-6 w-1/2 rounded-lg"></div>
+            <div class="skeleton h-4 w-2/3 rounded-lg"></div>
+            <div class="skeleton h-12 w-full rounded-xl"></div>
+            <div class="flex gap-2 pt-1">
+              <div class="skeleton h-11 flex-1 rounded-xl"></div>
+              <div class="skeleton h-11 w-24 rounded-xl"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Error State -->
+        <section
+          id="error-state"
+          class="hidden rounded-3xl border border-rose-200 bg-white p-8 text-center shadow-sm"
+        >
+          <div class="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-2xl">
+            ⚠️
+          </div>
+          <h3 class="text-base font-semibold text-ink">ไม่สามารถโหลดข้อมูลได้</h3>
+          <p id="error-message" class="mt-1 text-sm text-ink-muted"></p>
+          <button
+            id="btn-retry"
+            type="button"
+            class="touch-target mt-4 inline-flex items-center gap-2 rounded-2xl bg-blush-300 px-5 py-2.5 text-sm font-medium text-white hover:bg-blush-400 transition"
+          >
+            ลองใหม่อีกครั้ง
+          </button>
+        </section>
+
+        <!-- Empty State -->
+        <section
+          id="empty-state"
+          class="hidden rounded-3xl border border-blush-200/50 bg-white p-10 text-center shadow-sm"
+        >
+          <div
+            class="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-blush-50 text-3xl"
+          >
+            🌼
+          </div>
+          <h3 class="text-base font-semibold text-ink">ไม่พบรายการออเดอร์</h3>
+          <p class="mt-1 text-sm text-ink-muted">
+            ลองเปลี่ยนตัวกรองคำค้นหา หรือกดปุ่มเพิ่มออเดอร์ใหม่ได้เลย
+          </p>
+          <button
+            id="btn-empty-add"
+            type="button"
+            class="touch-target mt-5 inline-flex items-center gap-2 rounded-2xl bg-blush-300 px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-blush-400 transition"
+          >
+            <span>+ เพิ่มออเดอร์แรก</span>
+          </button>
+        </section>
+
+        <!-- Order Cards Grid -->
+        <section
+          id="orders-grid"
+          aria-label="รายการออเดอร์"
+          class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+        ></section>
+      </main>
+    </div>
+
+    <!-- Mobile Floating Action Button (FAB) -->
+    <button
+      id="btn-add-mobile"
+      type="button"
+      aria-label="เพิ่มออเดอร์ใหม่"
+      class="md:hidden fixed bottom-6 right-5 z-30 flex h-14 items-center gap-2 rounded-full bg-blush-400 px-5 text-white shadow-lg shadow-blush-300/60 hover:bg-blush-500 active:scale-95 transition"
+    >
+      <svg
+        class="h-6 w-6"
+        fill="none"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+        stroke-width="2.5"
+      >
+        <path
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          d="M12 4v16m8-8H4"
+        />
+      </svg>
+      <span class="font-medium text-sm">เพิ่มออเดอร์</span>
+    </button>
+
+    <!-- Detail Bottom Sheet (Mobile) / Modal (Desktop) -->
+    <div
+      id="detail-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="detail-title"
+      class="sheet-backdrop fixed inset-0 z-40 flex items-end md:items-center justify-center bg-ink/35 backdrop-blur-[2px] md:p-4"
+    >
+      <div
+        class="sheet-panel relative flex max-h-[90vh] w-full flex-col rounded-t-3xl md:rounded-3xl bg-white shadow-2xl md:max-w-lg overflow-hidden"
+      >
+        <!-- Drag handle (mobile visual cue) -->
+        <div class="flex justify-center pt-3 pb-1 md:hidden">
+          <div class="h-1.5 w-12 rounded-full bg-blush-200/80"></div>
+        </div>
+
+        <!-- Header -->
+        <div
+          class="flex items-start justify-between gap-3 border-b border-blush-100 px-5 py-4"
+        >
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span
+                id="detail-status-badge"
+                class="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
+              ></span>
+              <span
+                id="detail-order-id"
+                class="text-xs font-medium text-ink-muted"
+              ></span>
+            </div>
+            <h2
+              id="detail-title"
+              class="mt-1.5 truncate text-lg font-semibold text-ink"
+            >
+              รายละเอียดออเดอร์
+            </h2>
+          </div>
+          <button
+            type="button"
+            data-close-detail
+            aria-label="ปิดหน้าต่าง"
+            class="touch-target flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-warm text-ink-muted hover:bg-blush-50 hover:text-ink transition"
+          >
+            <svg
+              class="h-5 w-5"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Body -->
+        <div
+          id="detail-body"
+          class="flex-1 overflow-y-auto px-5 py-4 space-y-3"
+        ></div>
+
+        <!-- Footer Actions -->
+        <div
+          class="pb-safe flex items-center gap-2.5 border-t border-blush-100 bg-cream/80 px-5 pt-3.5"
+        >
+          <button
+            id="btn-detail-toggle"
+            type="button"
+            class="touch-target flex-1 inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-medium transition active:scale-[0.98]"
+          >
+            สลับสถานะ
+          </button>
+          <button
+            id="btn-detail-edit"
+            type="button"
+            class="touch-target inline-flex items-center justify-center gap-1.5 rounded-2xl border border-blush-300 bg-white px-5 py-3 text-sm font-medium text-blush-500 hover:bg-blush-50 transition active:scale-[0.98]"
+          >
+            <svg
+              class="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+              />
+            </svg>
+            <span>แก้ไข</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Create / Edit Form Sheet / Modal -->
+    <div
+      id="form-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="form-title"
+      class="sheet-backdrop fixed inset-0 z-50 flex items-end md:items-center justify-center bg-ink/40 backdrop-blur-[2px] md:p-4"
+    >
+      <div
+        class="sheet-panel relative flex max-h-[92vh] w-full flex-col rounded-t-3xl md:rounded-3xl bg-white shadow-2xl md:max-w-xl overflow-hidden"
+      >
+        <!-- Drag handle (mobile) -->
+        <div class="flex justify-center pt-3 pb-1 md:hidden">
+          <div class="h-1.5 w-12 rounded-full bg-blush-200/80"></div>
+        </div>
+
+        <!-- Header -->
+        <div
+          class="flex items-center justify-between border-b border-blush-100 px-5 py-4"
+        >
+          <div class="flex items-center gap-2.5">
+            <span
+              class="flex h-9 w-9 items-center justify-center rounded-xl bg-blush-100 text-lg"
+              >🌸</span
+            >
+            <h2 id="form-title" class="text-lg font-semibold text-ink">
+              เพิ่มออเดอร์ใหม่
+            </h2>
+          </div>
+          <button
+            type="button"
+            data-close-form
+            aria-label="ปิดฟอร์ม"
+            class="touch-target flex h-10 w-10 items-center justify-center rounded-xl bg-warm text-ink-muted hover:bg-blush-50 hover:text-ink transition"
+          >
+            <svg
+              class="h-5 w-5"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Form Body -->
+        <form
+          id="order-form"
+          class="flex flex-1 flex-col overflow-hidden"
+          novalidate
+        >
+          <div
+            id="form-fields"
+            class="flex-1 overflow-y-auto px-5 py-4 space-y-4"
+          >
+            <!-- Fields are rendered dynamically to match Google Sheet headers -->
+          </div>
+
+          <!-- Form Footer -->
+          <div
+            class="pb-safe flex items-center gap-2.5 border-t border-blush-100 bg-cream/80 px-5 pt-3.5"
+          >
+            <button
+              type="button"
+              data-close-form
+              class="touch-target rounded-2xl border border-blush-200 bg-white px-5 py-3 text-sm font-medium text-ink-muted hover:bg-warm transition"
+            >
+              ยกเลิก
+            </button>
+            <button
+              id="btn-save-order"
+              type="submit"
+              class="touch-target flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-blush-400 px-5 py-3 text-sm font-medium text-white shadow-sm hover:bg-blush-500 disabled:opacity-60 disabled:cursor-not-allowed transition"
+            >
+              <svg
+                id="save-spinner"
+                class="hidden h-4 w-4 animate-spin text-white"
+                fill="none"
+                viewBox="0 0 24 24"
+              >
+                <circle
+                  class="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  stroke-width="4"
+                ></circle>
+                <path
+                  class="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                ></path>
+              </svg>
+              <span id="save-btn-text">บันทึกออเดอร์</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div
+      id="toast-container"
+      aria-live="polite"
+      class="pointer-events-none fixed bottom-24 md:bottom-6 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 flex-col gap-2"
+    ></div>
+
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
